@@ -196,7 +196,7 @@ A: vendor=0x1022
             elif attr.get_appstream_id() == "org.fwupd.hsi.Amd.RollbackProtection":
                 self.assertEqual(attr.get_name(), "Processor rollback protection")
                 self.assertEqual(attr.get_result(), Fwupd.SecurityAttrResult.UNKNOWN)
-                self.assertEqual(attr.get_level(), 4)
+                self.assertEqual(attr.get_level(), 1)
             elif attr.get_appstream_id() == "org.fwupd.hsi.Amd.SpiReplayProtection":
                 self.assertEqual(attr.get_name(), "SPI replay protection")
                 self.assertEqual(attr.get_result(), Fwupd.SecurityAttrResult.UNKNOWN)
@@ -393,7 +393,7 @@ A: vendor=0x1022
                 self.assertEqual(
                     attr.get_result(), Fwupd.SecurityAttrResult.NOT_ENABLED
                 )
-                self.assertEqual(attr.get_level(), 4)
+                self.assertEqual(attr.get_level(), 1)
             elif attr.get_appstream_id() == "org.fwupd.hsi.Amd.SpiReplayProtection":
                 self.assertEqual(attr.get_name(), "SPI replay protection")
                 self.assertEqual(
