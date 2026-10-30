@@ -734,6 +734,8 @@ fu_security_attrs_calculate_weighted(FuSecurityAttrs *self,
 	GVariantBuilder report;
 	GVariantBuilder attrs;
 	GVariantBuilder failures;
+	GVariantBuilder original;
+	const gchar *vendor = fu_cpu_vendor_to_string(cpu_vendor);
 	guint score = 0;
 	guint level = 0;
 	guint ceiling = 4;
@@ -810,6 +812,13 @@ fu_security_attrs_calculate_weighted(FuSecurityAttrs *self,
 		level = 2;
 	else if (score >= 300)
 		level = 1;
+	g_variant_builder_init(&original, G_VARIANT_TYPE("aa{sv}"));
+	for (guint i = 0; i < self->attrs->len; i++) {
+		FuSecurityAttr *attr = g_ptr_array_index(self->attrs, i);
+		g_variant_builder_add_value(
+		    &original,
+		    fwupd_codec_to_variant(FWUPD_CODEC(attr), FWUPD_CODEC_FLAG_NONE));
+	}
 	g_variant_builder_init(&report, G_VARIANT_TYPE_VARDICT);
 	g_variant_builder_add(&report, "{sv}", "Schema", g_variant_new_uint32(schema));
 	g_variant_builder_add(&report, "{sv}", "Score", g_variant_new_uint32(score));
@@ -817,6 +826,14 @@ fu_security_attrs_calculate_weighted(FuSecurityAttrs *self,
 	g_variant_builder_add(&report, "{sv}", "Ceiling", g_variant_new_uint32(ceiling));
 	g_variant_builder_add(&report, "{sv}", "Attributes", g_variant_builder_end(&attrs));
 	g_variant_builder_add(&report, "{sv}", "Failed", g_variant_builder_end(&failures));
+	g_variant_builder_add(&report,
+			      "{sv}",
+			      "AttributesOriginal",
+			      g_variant_builder_end(&original));
+	g_variant_builder_add(&report,
+			      "{sv}",
+			      "CpuVendor",
+			      g_variant_new_string(vendor != NULL ? vendor : "unknown"));
 	return g_variant_ref_sink(g_variant_builder_end(&report));
 }
 

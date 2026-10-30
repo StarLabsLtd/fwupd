@@ -909,35 +909,6 @@ fu_dbus_daemon_invocation_get_output_stream(GDBusMethodInvocation *invocation, G
 	return g_steal_pointer(&stream);
 }
 
-static gboolean
-fu_dbus_daemon_hsi_supported(FuDbusDaemon *self, GError **error)
-{
-	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(self));
-	FuContext *ctx = fu_engine_get_context(engine);
-
-	if (g_getenv("UMOCKDEV_DIR") != NULL)
-		return TRUE;
-
-	if (fu_context_has_flag(ctx, FU_CONTEXT_FLAG_IS_CONTAINER)) {
-		g_set_error_literal(error,
-				    FWUPD_ERROR,
-				    FWUPD_ERROR_NOT_SUPPORTED,
-				    "HSI unavailable for container");
-		return FALSE;
-	}
-	if (fu_context_has_flag(ctx, FU_CONTEXT_FLAG_IS_HYPERVISOR) &&
-	    !fu_context_has_flag(ctx, FU_CONTEXT_FLAG_IS_HYPERVISOR_PRIVILEGED)) {
-		g_set_error_literal(error,
-				    FWUPD_ERROR,
-				    FWUPD_ERROR_NOT_SUPPORTED,
-				    "HSI unavailable for unprivileged hypervisor");
-		return FALSE;
-	}
-
-	/* success */
-	return TRUE;
-}
-
 static void
 fu_dbus_daemon_method_get_devices(FuDbusDaemon *self,
 				  GVariant *parameters,
@@ -1335,6 +1306,26 @@ fu_dbus_daemon_method_get_history(FuDbusDaemon *self,
 }
 
 static void
+fu_dbus_daemon_method_get_host_security_report(FuDbusDaemon *self,
+					       GVariant *parameters,
+					       FuEngineRequest *request,
+					       GDBusMethodInvocation *invocation)
+{
+	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(self));
+	guint schema;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GVariant) report = NULL;
+
+	g_variant_get(parameters, "(u)", &schema);
+	report = fu_engine_get_host_security_report(engine, schema, &error);
+	if (report == NULL) {
+		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
+		return;
+	}
+	g_dbus_method_invocation_return_value(invocation, g_variant_new("(@a{sv})", report));
+}
+
+static void
 fu_dbus_daemon_method_get_host_security_attrs(FuDbusDaemon *self,
 					      GVariant *parameters,
 					      FuEngineRequest *request,
@@ -1345,7 +1336,7 @@ fu_dbus_daemon_method_get_host_security_attrs(FuDbusDaemon *self,
 
 	g_autoptr(FuSecurityAttrs) attrs = NULL;
 
-	if (!fu_dbus_daemon_hsi_supported(self, &error)) {
+	if (!fu_engine_hsi_supported(engine, &error)) {
 		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
 		return;
 	}
@@ -2796,6 +2787,7 @@ fu_dbus_daemon_method_call(GDBusConnection *connection,
 	    {"GetRemotes", fu_dbus_daemon_method_get_remotes},
 	    {"GetHistory", fu_dbus_daemon_method_get_history},
 	    {"GetHostSecurityAttrs", fu_dbus_daemon_method_get_host_security_attrs},
+	    {"GetHostSecurityReport", fu_dbus_daemon_method_get_host_security_report},
 	    {"GetHostSecurityEvents", fu_dbus_daemon_method_get_host_security_events},
 	    {"ClearResults", fu_dbus_daemon_method_clear_results},
 	    {"EmulationLoad", fu_dbus_daemon_method_emulation_load},

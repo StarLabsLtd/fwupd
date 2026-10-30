@@ -117,6 +117,8 @@ struct _FuEngine {
 	gchar *host_machine_id;
 	FuJcatContext *jcat_context;
 	FuSecurityAttrs *host_security_attrs;
+	FuSecurityAttrs *host_security_attrs_original;
+	FuCpuVendor host_security_cpu_vendor;
 	GPtrArray *local_monitors; /* (element-type GFileMonitor) */
 	GMainLoop *acquiesce_loop;
 	GSource *acquiesce_source;
@@ -8318,6 +8320,11 @@ fu_engine_ensure_security_attrs(FuEngine *self)
 		}
 	}
 
+	/* preserve the observations before legacy HSI mutates and sorts them */
+	g_clear_object(&self->host_security_attrs_original);
+	self->host_security_attrs_original = fu_security_attrs_copy(self->host_security_attrs);
+	self->host_security_cpu_vendor = fu_context_get_cpu_vendor(self->ctx);
+
 	/* depsolve */
 	fu_engine_security_attrs_depsolve(self);
 
@@ -8337,6 +8344,56 @@ fu_engine_get_host_security_attrs(FuEngine *self)
 	g_return_val_if_fail(FU_IS_ENGINE(self), NULL);
 	fu_engine_ensure_security_attrs(self);
 	return g_object_ref(self->host_security_attrs);
+}
+
+gboolean
+fu_engine_hsi_supported(FuEngine *self, GError **error)
+{
+	g_return_val_if_fail(FU_IS_ENGINE(self), FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+	if (g_getenv("UMOCKDEV_DIR") != NULL)
+		return TRUE;
+
+	if (fu_context_has_flag(self->ctx, FU_CONTEXT_FLAG_IS_CONTAINER)) {
+		g_set_error_literal(error,
+				    FWUPD_ERROR,
+				    FWUPD_ERROR_NOT_SUPPORTED,
+				    "HSI unavailable for container");
+		return FALSE;
+	}
+	if (fu_context_has_flag(self->ctx, FU_CONTEXT_FLAG_IS_HYPERVISOR) &&
+	    !fu_context_has_flag(self->ctx, FU_CONTEXT_FLAG_IS_HYPERVISOR_PRIVILEGED)) {
+		g_set_error_literal(error,
+				    FWUPD_ERROR,
+				    FWUPD_ERROR_NOT_SUPPORTED,
+				    "HSI unavailable for unprivileged hypervisor");
+		return FALSE;
+	}
+
+	/* success */
+	return TRUE;
+}
+
+GVariant *
+fu_engine_get_host_security_report(FuEngine *self, guint schema, GError **error)
+{
+	g_return_val_if_fail(FU_IS_ENGINE(self), NULL);
+	g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+	if (!fu_engine_hsi_supported(self, error))
+		return NULL;
+	fu_engine_ensure_security_attrs(self);
+	if (self->host_security_attrs_original == NULL) {
+		g_set_error_literal(error,
+				    FWUPD_ERROR,
+				    FWUPD_ERROR_NOT_SUPPORTED,
+				    "unmodified security attributes are unavailable");
+		return NULL;
+	}
+	return fu_security_attrs_calculate_weighted(self->host_security_attrs_original,
+						    schema,
+						    self->host_security_cpu_vendor,
+						    error);
 }
 
 FuSecurityAttrs *
@@ -10289,6 +10346,7 @@ fu_engine_finalize(GObject *obj)
 
 	g_free(self->host_machine_id);
 	g_object_unref(self->host_security_attrs);
+	g_clear_object(&self->host_security_attrs_original);
 	g_object_unref(self->idle);
 	g_object_unref(self->remote_list);
 	g_object_unref(self->history);

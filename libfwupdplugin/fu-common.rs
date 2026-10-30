@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 // The CPU vendor.
+#[derive(ToString, FromString)]
 enum FuCpuVendor {
     Unknown,
     Intel,
