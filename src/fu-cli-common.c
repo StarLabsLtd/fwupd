@@ -2327,6 +2327,64 @@ fu_cli_is_url(const gchar *perhaps_url)
 	return curl_url_set(h, CURLUPART_URL, perhaps_url, 0) == CURLUE_OK;
 }
 
+FwupdJsonObject *
+fu_cli_security_report_attr_to_json(GVariant *value, GError **error)
+{
+	g_autoptr(FwupdSecurityAttr) attr = fwupd_security_attr_new(NULL);
+	g_autoptr(FwupdJsonObject) json_obj = fwupd_json_object_new();
+
+	/* a missing timestamp should stay absent when exporting evidence */
+	fwupd_security_attr_set_created(attr, 0);
+	if (!fwupd_codec_from_variant(FWUPD_CODEC(attr), value, error))
+		return NULL;
+	fwupd_codec_to_json(FWUPD_CODEC(attr), json_obj, FWUPD_CODEC_FLAG_TRUSTED);
+	return g_steal_pointer(&json_obj);
+}
+
+FwupdJsonObject *
+fu_cli_security_report_to_json(GVariant *report, GError **error)
+{
+	g_autoptr(FwupdJsonArray) attrs_json = fwupd_json_array_new();
+	g_autoptr(FwupdJsonArray) failed_json = fwupd_json_array_new();
+	g_autoptr(FwupdJsonObject) json_obj = fwupd_json_object_new();
+	g_autoptr(GVariant) attrs_variant = NULL;
+	g_auto(GStrv) failed = NULL;
+	guint ceiling;
+	guint level;
+	guint schema;
+	guint score;
+
+	if (!g_variant_lookup(report, "Schema", "u", &schema) ||
+	    !g_variant_lookup(report, "Score", "u", &score) ||
+	    !g_variant_lookup(report, "Level", "u", &level) ||
+	    !g_variant_lookup(report, "Ceiling", "u", &ceiling) ||
+	    !g_variant_lookup(report, "Attributes", "@aa{sv}", &attrs_variant) ||
+	    !g_variant_lookup(report, "Failed", "^as", &failed)) {
+		g_set_error_literal(error,
+				    FWUPD_ERROR,
+				    FWUPD_ERROR_INVALID_DATA,
+				    "invalid weighted security report");
+		return NULL;
+	}
+	for (gsize i = 0; i < g_variant_n_children(attrs_variant); i++) {
+		g_autoptr(GVariant) value = g_variant_get_child_value(attrs_variant, i);
+		g_autoptr(FwupdJsonObject) item = fu_cli_security_report_attr_to_json(value, error);
+		if (item == NULL)
+			return NULL;
+		fwupd_json_array_add_object(attrs_json, item);
+	}
+
+	fwupd_json_object_add_integer(json_obj, "Schema", schema);
+	fwupd_json_object_add_integer(json_obj, "Score", score);
+	fwupd_json_object_add_integer(json_obj, "HsiLevel", level);
+	fwupd_json_object_add_integer(json_obj, "Ceiling", ceiling);
+	fwupd_json_object_add_array(json_obj, "SecurityAttributes", attrs_json);
+	for (guint i = 0; failed[i] != NULL; i++)
+		fwupd_json_array_add_string(failed_json, failed[i]);
+	fwupd_json_object_add_array(json_obj, "FailedAttributes", failed_json);
+	return g_steal_pointer(&json_obj);
+}
+
 void
 fu_cli_print_json_object(FuConsole *console, FwupdJsonObject *json_obj)
 {

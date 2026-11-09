@@ -13,6 +13,8 @@
 #include <glib-unix.h>
 #endif
 
+#include "fwupd-enums-private.h"
+
 #include "fu-cli-common.h"
 #include "fu-cli.h"
 #include "fu-console.h"
@@ -31,6 +33,7 @@ typedef struct {
 	FwupdDeviceFlags completion_flags;
 	GPtrArray *cmd_array;
 	FuConsole *console;
+	gboolean weighted_security;
 	FuCliArgFlag arg_flags;
 	FwupdDeviceFlags filter_device_include;
 	FwupdDeviceFlags filter_device_exclude;
@@ -5078,7 +5081,39 @@ fu_cli_upload_security(FuCli *self, GPtrArray *attrs, GError **error)
 }
 
 static void
-fu_cli_security_as_json(FuCli *self, GPtrArray *attrs, GPtrArray *events, GPtrArray *devices)
+fu_cli_security_capture_weighted(FwupdJsonObject *json_obj, GVariant *report)
+{
+	const gchar *vendor = NULL;
+	g_autoptr(GVariant) evidence =
+	    g_variant_lookup_value(report, "AttributesOriginal", G_VARIANT_TYPE("aa{sv}"));
+	g_autoptr(FwupdJsonArray) array = fwupd_json_array_new();
+
+	if (evidence == NULL || !g_variant_lookup(report, "CpuVendor", "&s", &vendor))
+		return;
+	for (gsize i = 0; i < g_variant_n_children(evidence); i++) {
+		g_autoptr(GVariant) value = g_variant_get_child_value(evidence, i);
+		g_autoptr(FwupdJsonObject) item = fu_cli_security_report_attr_to_json(value, NULL);
+		g_auto(GStrv) obsoletes = NULL;
+
+		if (item == NULL)
+			return;
+		/* the legacy JSON codec omits replacement declarations */
+		if (g_variant_lookup(value, FWUPD_RESULT_KEY_CATEGORIES, "^as", &obsoletes))
+			fwupd_json_object_add_array_strv(item,
+							 FWUPD_RESULT_KEY_CATEGORIES,
+							 obsoletes);
+		fwupd_json_array_add_object(array, item);
+	}
+	fwupd_json_object_add_array(json_obj, "SecurityAttributesOriginal", array);
+	fwupd_json_object_add_string(json_obj, "SecurityCpuVendor", vendor);
+}
+
+static void
+fu_cli_security_as_json(FuCli *self,
+			GPtrArray *attrs,
+			GPtrArray *events,
+			GPtrArray *devices,
+			GVariant *weighted_report)
 {
 	FuCliPrivate *priv = GET_PRIVATE(self);
 	g_autoptr(GPtrArray) devices_issues = NULL;
@@ -5086,6 +5121,8 @@ fu_cli_security_as_json(FuCli *self, GPtrArray *attrs, GPtrArray *events, GPtrAr
 
 	/* attrs */
 	fwupd_codec_array_to_json(attrs, "SecurityAttributes", json_obj, FWUPD_CODEC_FLAG_TRUSTED);
+	if (weighted_report != NULL)
+		fu_cli_security_capture_weighted(json_obj, weighted_report);
 
 	/* events */
 	if (events != NULL && events->len > 0) {
@@ -5285,6 +5322,55 @@ fu_cli_security_fix_attr(FuCli *self, FuSecurityAttr *attr, GError **error)
 }
 
 static gboolean
+fu_cli_security_weighted(FuCli *self, gchar **values, GError **error)
+{
+	FuCliPrivate *priv = GET_PRIVATE(self);
+	g_autoptr(GVariant) report = NULL;
+	g_auto(GStrv) failed = NULL;
+	guint score;
+	guint level;
+	guint ceiling;
+
+	if (values != NULL && g_strv_length(values) != 0) {
+		g_set_error_literal(error,
+				    FWUPD_ERROR,
+				    FWUPD_ERROR_INVALID_ARGS,
+				    "Invalid arguments");
+		return FALSE;
+	}
+
+	report = fwupd_client_get_host_security_report(priv->client, 1, priv->cancellable, error);
+	if (report == NULL)
+		return FALSE;
+	if (fu_cli_has_arg_flag(self, FU_CLI_ARG_FLAG_AS_JSON)) {
+		g_autoptr(FwupdJsonObject) json_obj = fu_cli_security_report_to_json(report, error);
+		if (json_obj == NULL)
+			return FALSE;
+		fu_cli_print_json_object(priv->console, json_obj);
+		return TRUE;
+	}
+	if (!g_variant_lookup(report, "Score", "u", &score) ||
+	    !g_variant_lookup(report, "Level", "u", &level) ||
+	    !g_variant_lookup(report, "Ceiling", "u", &ceiling) ||
+	    !g_variant_lookup(report, "Failed", "^as", &failed)) {
+		g_set_error_literal(error,
+				    FWUPD_ERROR,
+				    FWUPD_ERROR_INVALID_DATA,
+				    "invalid weighted security report");
+		return FALSE;
+	}
+	/* TRANSLATORS: the maximum weighted HSI level allowed by failed checks */
+	fu_console_print(priv->console,
+			 _("Experimental weighted HSI: %u (score %u, maximum level %u)"),
+			 level,
+			 score,
+			 ceiling);
+	for (guint i = 0; failed[i] != NULL; i++)
+		fu_console_print(priv->console, "  %s", failed[i]);
+	return TRUE;
+}
+
+static gboolean
 fu_cli_security(FuCli *self, gchar **values, GError **error)
 {
 	FuCliPrivate *priv = GET_PRIVATE(self);
@@ -5326,7 +5412,18 @@ fu_cli_security(FuCli *self, gchar **values, GError **error)
 
 	/* not for human consumption */
 	if (fu_cli_has_arg_flag(self, FU_CLI_ARG_FLAG_AS_JSON)) {
-		fu_cli_security_as_json(self, attrs, events, devices);
+		g_autoptr(GVariant) weighted_report = NULL;
+		if (priv->weighted_security) {
+			g_autoptr(GError) error_weighted = NULL;
+			weighted_report = fwupd_client_get_host_security_report(priv->client,
+										1,
+										priv->cancellable,
+										&error_weighted);
+			if (weighted_report == NULL)
+				g_debug("original security attributes unavailable: %s",
+					error_weighted->message);
+		}
+		fu_cli_security_as_json(self, attrs, events, devices, weighted_report);
 		return TRUE;
 	}
 
@@ -7199,8 +7296,11 @@ fu_cli_monitor(FuCli *self, gchar **values, GError **error)
 }
 
 void
-fu_cli_cmd_array_add_common(FuCli *self)
+fu_cli_cmd_array_add_common(FuCli *self, gboolean weighted_security)
 {
+	FuCliPrivate *priv = GET_PRIVATE(self);
+
+	priv->weighted_security = weighted_security;
 	fu_cli_cmd_array_add(self,
 			     "get-plugins",
 			     NULL,
@@ -7451,6 +7551,14 @@ fu_cli_cmd_array_add_common(FuCli *self)
 			     /* TRANSLATORS: command description */
 			     _("Gets the host security attributes"),
 			     fu_cli_security);
+	if (weighted_security) {
+		fu_cli_cmd_array_add(self,
+				     "security-weighted",
+				     NULL,
+				     /* TRANSLATORS: command description */
+				     _("Gets the weighted host security report"),
+				     fu_cli_security_weighted);
+	}
 	fu_cli_cmd_array_add(self,
 			     "sync,sync-bkc",
 			     NULL,

@@ -160,9 +160,19 @@ The ID should be shown with an alert color if the security is not at least `HSI:
 
 ### Experimental weighted report
 
-A separate experimental report scores successful checks, with each property
-counted once. Scores of 300, 500, 575 and 650 correspond to weighted levels 1,
+The `security-weighted` command in `fwupdtool` and D-Bus builds of `fwupdmgr`
+provides a separate experimental score. Successful checks earn points and each property
+counts once. Scores of 300, 500, 575 and 650 correspond to weighted levels 1,
 2, 3 and 4. Some failures limit the maximum level.
+
+Use ordinary `security --json` to capture a host for weighted replay. This
+includes `SecurityAttributesOriginal`, which preserves the observations and
+replacement declarations before legacy dependency processing, and
+`SecurityCpuVendor`, which determines which absent checks apply during replay.
+Weighted replay requires both fields and accepts an explicitly recorded
+`unknown` vendor. Older captures can still be replayed for legacy HSI.
+The weighted report and original capture rows omit `Created` for undated
+observations. `security-weighted --json` emits only the report.
 
 Points require a positively verified result. Unsupported, unknown and
 missing-data results earn no points and apply the check's existing level limit.
@@ -281,13 +291,13 @@ Points and level limits for each check:
 
 Missing Intel or AMD SPI checks count as failures when fwupd detects the
 corresponding CPU vendor. Other checks that are not reported are omitted, while
-reported failures and missing-data results can still limit the level. Host
-emulation uses an unknown CPU vendor and therefore cannot infer missing checks
-from the replay machine's CPU.
+reported failures and missing-data results can still limit the level. Weighted
+replay uses the vendor recorded in the capture to determine which missing SPI
+checks apply.
 
-The report's `Failed` field lists checks whose requirements were not met. It can
-include missing-data results and should not be read as proof of a hardware
-failure.
+In CLI JSON, `FailedAttributes` lists checks whose requirements were not met.
+D-Bus replies use `Failed` for the same list, which can include missing-data
+results and should not be read as proof of a hardware failure.
 
 This report does not change the existing HSI. Its weights and thresholds are
 proposed scoring choices and have not been established as calibrated across

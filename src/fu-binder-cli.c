@@ -635,7 +635,7 @@ main(int argc, char *argv[])
 	(void)fwupd_error_quark();
 
 	/* add commands */
-	fu_cli_cmd_array_add_common(FU_CLI(self));
+	fu_cli_cmd_array_add_common(FU_CLI(self), FALSE);
 
 	/* get a list of the commands */
 	cmd_descriptions = fu_cli_cmd_array_to_string(FU_CLI(self));

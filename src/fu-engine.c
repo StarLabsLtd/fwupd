@@ -8150,16 +8150,65 @@ fu_engine_undo_host_security_attr(FuEngine *self, const gchar *appstream_id, GEr
 	    error);
 }
 
+static FuSecurityAttrs *
+fu_engine_security_attrs_original_from_json(FuEngine *self, FwupdJsonArray *array, GError **error)
+{
+	g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
+
+	for (guint i = 0; i < fwupd_json_array_get_size(array); i++) {
+		g_autoptr(FwupdJsonObject) item = fwupd_json_array_get_object(array, i, error);
+		g_autoptr(FuSecurityAttr) attr = fu_security_attr_new(self->ctx, NULL);
+
+		if (item == NULL || !fwupd_codec_from_json(FWUPD_CODEC(attr), item, error))
+			return NULL;
+		if (fwupd_json_object_has_node(item, FWUPD_RESULT_KEY_CATEGORIES)) {
+			g_autoptr(FwupdJsonArray) obsoletes =
+			    fwupd_json_object_get_array(item, FWUPD_RESULT_KEY_CATEGORIES, error);
+			if (obsoletes == NULL)
+				return NULL;
+			for (guint j = 0; j < fwupd_json_array_get_size(obsoletes); j++) {
+				const gchar *obsolete =
+				    fwupd_json_array_get_string(obsoletes, j, error);
+				if (obsolete == NULL)
+					return NULL;
+				fu_security_attr_add_obsolete(attr, obsolete);
+			}
+		}
+		fu_security_attrs_append_internal(attrs, attr);
+	}
+	return g_steal_pointer(&attrs);
+}
+
 static gboolean
 fu_engine_security_attrs_from_json(FuEngine *self, FwupdJsonObject *json_obj, GError **error)
 {
+	g_autoptr(FwupdJsonArray) original = NULL;
+	g_autoptr(GError) error_local = NULL;
+
 	/* not supplied */
 	if (!fwupd_json_object_has_node(json_obj, "SecurityAttributes"))
 		return TRUE;
 	if (!fwupd_codec_from_json(FWUPD_CODEC(self->host_security_attrs), json_obj, error))
 		return FALSE;
 
-	/* success */
+	/* older captures can still provide legacy HSI */
+	original = fwupd_json_object_get_array(json_obj, "SecurityAttributesOriginal", NULL);
+	if (original != NULL) {
+		const gchar *vendor =
+		    fwupd_json_object_get_string(json_obj, "SecurityCpuVendor", NULL);
+		FuCpuVendor cpu_vendor = fu_cpu_vendor_from_string(vendor);
+
+		if (cpu_vendor == FU_CPU_VENDOR_UNKNOWN && g_strcmp0(vendor, "unknown") != 0) {
+			g_debug("ignoring original security attributes with invalid CPU vendor");
+			return TRUE;
+		}
+		self->host_security_attrs_original =
+		    fu_engine_security_attrs_original_from_json(self, original, &error_local);
+		if (self->host_security_attrs_original == NULL)
+			g_debug("ignoring original security attributes: %s", error_local->message);
+		else
+			self->host_security_cpu_vendor = cpu_vendor;
+	}
 	return TRUE;
 }
 

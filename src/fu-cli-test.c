@@ -189,7 +189,7 @@ fu_cli_filtered_parent_func(void)
 	g_ptr_array_add(devices, g_object_ref(child));
 	fwupd_client_set_sync_impl(fu_cli_get_client(cli), &impl, devices, NULL);
 
-	fu_cli_cmd_array_add_common(cli);
+	fu_cli_cmd_array_add_common(cli, TRUE);
 	fu_cli_add_arg_flag(cli, FU_CLI_ARG_FLAG_NO_UNREPORTED_CHECK);
 	fu_cli_add_filter_device_include(cli, FWUPD_DEVICE_FLAG_UPDATABLE);
 	g_assert_cmpint(fu_cli_main(cli, g_strv_length(argv), argv), ==, EXIT_SUCCESS);

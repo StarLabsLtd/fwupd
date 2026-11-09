@@ -39,7 +39,7 @@ fu_cli_watch_sigint_stop(FuCli *self);
 GOptionGroup *
 fu_cli_get_option_group(FuCli *self);
 void
-fu_cli_cmd_array_add_common(FuCli *self);
+fu_cli_cmd_array_add_common(FuCli *self, gboolean weighted_security);
 
 void
 fu_cli_cmd_array_add(FuCli *self,
