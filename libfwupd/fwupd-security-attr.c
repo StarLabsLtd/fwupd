@@ -1286,7 +1286,7 @@ fwupd_security_attr_from_key_value(FwupdSecurityAttr *self, const gchar *key, GV
 		return;
 	}
 	if (g_strcmp0(key, FWUPD_RESULT_KEY_HSI_RESULT_SUCCESS) == 0) {
-		fwupd_security_attr_set_result_success(self, fwupd_variant_get_uint32(value));
+		priv->result_success = fwupd_variant_get_uint32(value);
 		return;
 	}
 	if (g_strcmp0(key, FWUPD_RESULT_KEY_GUID) == 0) {
@@ -1354,6 +1354,7 @@ static gboolean
 fwupd_security_attr_from_json(FwupdCodec *codec, FwupdJsonObject *json_obj, GError **error)
 {
 	FwupdSecurityAttr *self = FWUPD_SECURITY_ATTR(codec);
+	FwupdSecurityAttrPrivate *priv = GET_PRIVATE(self);
 	const gchar *tmp;
 	gint64 tmpi = 0;
 	g_autoptr(FwupdJsonArray) json_array1 = NULL;
@@ -1467,17 +1468,14 @@ fwupd_security_attr_from_json(FwupdCodec *codec, FwupdJsonObject *json_obj, GErr
 						   &tmp,
 						   error))
 		return FALSE;
-	if (tmp != NULL) {
-		fwupd_security_attr_set_result_success(self,
-						       fwupd_security_attr_result_from_string(tmp));
-	}
+	if (tmp != NULL)
+		priv->result_success = fwupd_security_attr_result_from_string(tmp);
 	json_array1 = fwupd_json_object_get_array(json_obj, FWUPD_RESULT_KEY_FLAGS, NULL);
 	if (json_array1 != NULL) {
+		/* keep the flags as reported, even for an unknown result */
 		for (guint i = 0; i < fwupd_json_array_get_size(json_array1); i++) {
-			FwupdSecurityAttrFlags flag = fwupd_security_attr_flag_from_string(
+			priv->flags |= fwupd_security_attr_flag_from_string(
 			    fwupd_json_array_get_string(json_array1, i, NULL));
-			if (flag != FWUPD_SECURITY_ATTR_FLAG_NONE)
-				fwupd_security_attr_add_flag(self, flag);
 		}
 	}
 	json_array2 = fwupd_json_object_get_array(json_obj, FWUPD_RESULT_KEY_GUID, NULL);
@@ -1775,7 +1773,7 @@ fwupd_security_attr_incorporate(FwupdSecurityAttr *self, FwupdSecurityAttr *dono
 	if (priv->result_fallback == FWUPD_SECURITY_ATTR_RESULT_UNKNOWN)
 		fwupd_security_attr_set_result_fallback(self, priv_donor->result_fallback);
 	if (priv->result_success == FWUPD_SECURITY_ATTR_RESULT_UNKNOWN)
-		fwupd_security_attr_set_result_success(self, priv_donor->result_success);
+		priv->result_success = priv_donor->result_success;
 	if (priv->created == 0)
 		fwupd_security_attr_set_created(self, priv_donor->created);
 	if (priv->bios_setting_id == NULL)
