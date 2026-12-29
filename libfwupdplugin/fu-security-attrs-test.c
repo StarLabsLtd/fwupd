@@ -209,6 +209,85 @@ fu_security_attrs_test_add_attr(FuContext *ctx,
 }
 
 static void
+fu_security_attrs_hsi_rollback_func(void)
+{
+	const FwupdSecurityAttrResult absent = FWUPD_SECURITY_ATTR_RESULT_UNKNOWN;
+	const FwupdSecurityAttrResult enabled = FWUPD_SECURITY_ATTR_RESULT_ENABLED;
+	const FwupdSecurityAttrResult disabled = FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED;
+	const struct {
+		const gchar *name;
+		FwupdSecurityAttrResult bios;
+		FwupdSecurityAttrResult amd;
+		gboolean obsoletes;
+		const gchar *hsi;
+	} cases[] = {
+	    {"no rollback attributes", absent, absent, FALSE, "HSI:1"},
+	    {"BIOS rollback disabled", disabled, absent, FALSE, "HSI:0"},
+	    {"BIOS rollback enabled", enabled, absent, FALSE, "HSI:1"},
+	    {"AMD enabled with independent BIOS failure", disabled, enabled, FALSE, "HSI:0"},
+	    {"AMD enabled with obsoleted BIOS failure", disabled, enabled, TRUE, "HSI:1"},
+	    {"AMD disabled with obsoleted BIOS success", enabled, disabled, TRUE, "HSI:0"},
+	};
+	g_autoptr(FuContext) ctx = fu_context_new();
+
+	for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
+		g_autofree gchar *hsi = NULL;
+
+		g_test_message("%s", cases[i].name);
+		fu_security_attrs_test_add_attr(ctx,
+						attrs,
+						FWUPD_SECURITY_ATTR_ID_UEFI_SECUREBOOT,
+						"uefi_capsule",
+						FWUPD_SECURITY_ATTR_RESULT_ENABLED,
+						TRUE);
+		if (cases[i].bios != absent) {
+			fu_security_attrs_test_add_attr(
+			    ctx,
+			    attrs,
+			    FWUPD_SECURITY_ATTR_ID_BIOS_ROLLBACK_PROTECTION,
+			    "dell",
+			    cases[i].bios,
+			    cases[i].bios == enabled);
+		}
+		if (cases[i].amd != absent) {
+			fu_security_attrs_test_add_attr(
+			    ctx,
+			    attrs,
+			    FWUPD_SECURITY_ATTR_ID_AMD_ROLLBACK_PROTECTION,
+			    "pci_psp",
+			    cases[i].amd,
+			    cases[i].amd == enabled);
+		}
+		/* exercise explicit obsoletion; the plugins report independent results */
+		if (cases[i].obsoletes) {
+			g_autoptr(FuSecurityAttr) amd = fu_security_attrs_get_by_appstream_id(
+			    attrs,
+			    FWUPD_SECURITY_ATTR_ID_AMD_ROLLBACK_PROTECTION,
+			    NULL);
+			g_assert_nonnull(amd);
+			fu_security_attr_add_obsolete(
+			    amd,
+			    FWUPD_SECURITY_ATTR_ID_BIOS_ROLLBACK_PROTECTION);
+		}
+		fu_security_attrs_depsolve(attrs);
+		if (cases[i].bios != absent) {
+			g_autoptr(FuSecurityAttr) bios = fu_security_attrs_get_by_appstream_id(
+			    attrs,
+			    FWUPD_SECURITY_ATTR_ID_BIOS_ROLLBACK_PROTECTION,
+			    NULL);
+			g_assert_nonnull(bios);
+			g_assert_cmpint(
+			    fu_security_attr_has_flag(bios, FWUPD_SECURITY_ATTR_FLAG_OBSOLETED),
+			    ==,
+			    cases[i].obsoletes);
+		}
+		hsi = fu_security_attrs_calculate_hsi(attrs, NULL, FU_SECURITY_ATTRS_FLAG_NONE);
+		g_assert_cmpstr(hsi, ==, cases[i].hsi);
+	}
+}
+
+static void
 fu_security_attrs_hsi_suspend_to_ram_func(void)
 {
 	g_autoptr(FuContext) ctx = fu_context_new();
@@ -340,6 +419,7 @@ main(int argc, char **argv)
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/fwupd/security-attrs", fu_security_attrs_func);
 	g_test_add_func("/fwupd/security-attrs/hsi", fu_security_attrs_hsi_func);
+	g_test_add_func("/fwupd/security-attrs/hsi-rollback", fu_security_attrs_hsi_rollback_func);
 	g_test_add_func("/fwupd/security-attrs/hsi-suspend-to-ram",
 			fu_security_attrs_hsi_suspend_to_ram_func);
 	return g_test_run();
