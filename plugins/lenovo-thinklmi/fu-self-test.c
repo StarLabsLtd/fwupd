@@ -15,6 +15,7 @@
 #include "fu-device-private.h"
 #include "fu-lenovo-thinklmi-plugin.h"
 #include "fu-plugin-private.h"
+#include "fu-security-attrs-private.h"
 
 static void
 fu_test_plugin_device_added_cb(FuPlugin *plugin, FuDevice *device, gpointer user_data)
@@ -189,6 +190,93 @@ fu_lenovo_thinklmi_reboot_pending_func(void)
 	g_assert_true(fu_device_has_flag(dev, FWUPD_DEVICE_FLAG_UPDATABLE_HIDDEN));
 }
 
+static FuSecurityAttr *
+fu_lenovo_thinklmi_get_bios_rollback_attr(const gchar *value_off,
+					  const gchar *value_on,
+					  const gchar *current_value)
+{
+	gboolean ret;
+	g_autoptr(FuContext) ctx = fu_context_new_full(FU_CONTEXT_FLAG_NO_QUIRKS);
+	g_autoptr(FuBiosSetting) setting = fu_bios_setting_new(ctx);
+	g_autoptr(FuPlugin) plugin = fu_lenovo_thinklmi_plugin_new(ctx);
+	g_autoptr(FuSecurityAttr) attr = NULL;
+	g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
+	g_autoptr(GError) error = NULL;
+
+	fu_bios_setting_set_id(setting, "com.thinklmi.SecureRollBackPrevention");
+	fu_bios_setting_set_kind(setting, FWUPD_BIOS_SETTING_KIND_ENUMERATION);
+	fu_bios_setting_add_possible_value(setting, value_off);
+	fu_bios_setting_add_possible_value(setting, value_on);
+	fu_bios_setting_set_current_value(setting, current_value);
+	ret = fu_context_add_bios_setting(ctx, setting, &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+
+	fu_plugin_runner_add_security_attrs(plugin, attrs);
+	attr =
+	    fu_security_attrs_get_by_appstream_id(attrs,
+						  FWUPD_SECURITY_ATTR_ID_BIOS_ROLLBACK_PROTECTION,
+						  NULL);
+	g_assert_nonnull(attr);
+	return g_steal_pointer(&attr);
+}
+
+static void
+fu_lenovo_thinklmi_bios_rollback_disable_func(void)
+{
+	g_autoptr(FuSecurityAttr) attr =
+	    fu_lenovo_thinklmi_get_bios_rollback_attr("Disable", "Enable", "Disable");
+	g_assert_cmpint(fu_security_attr_get_result(attr),
+			==,
+			FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED);
+	g_assert_false(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_SUCCESS));
+	g_assert_true(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_CAN_FIX));
+	g_assert_cmpstr(fu_security_attr_get_bios_setting_target_value(attr), ==, "Enable");
+}
+
+static void
+fu_lenovo_thinklmi_bios_rollback_enable_func(void)
+{
+	g_autoptr(FuSecurityAttr) attr =
+	    fu_lenovo_thinklmi_get_bios_rollback_attr("Disable", "Enable", "Enable");
+	g_assert_cmpint(fu_security_attr_get_result(attr), ==, FWUPD_SECURITY_ATTR_RESULT_ENABLED);
+	g_assert_true(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_SUCCESS));
+}
+
+static void
+fu_lenovo_thinklmi_bios_rollback_no_func(void)
+{
+	g_autoptr(FuSecurityAttr) attr =
+	    fu_lenovo_thinklmi_get_bios_rollback_attr("No", "Yes", "No");
+	g_assert_cmpint(fu_security_attr_get_result(attr),
+			==,
+			FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED);
+	g_assert_false(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_SUCCESS));
+	g_assert_true(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_CAN_FIX));
+	g_assert_cmpstr(fu_security_attr_get_bios_setting_target_value(attr), ==, "Yes");
+}
+
+static void
+fu_lenovo_thinklmi_bios_rollback_yes_func(void)
+{
+	g_autoptr(FuSecurityAttr) attr =
+	    fu_lenovo_thinklmi_get_bios_rollback_attr("No", "Yes", "Yes");
+	g_assert_cmpint(fu_security_attr_get_result(attr), ==, FWUPD_SECURITY_ATTR_RESULT_ENABLED);
+	g_assert_true(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_SUCCESS));
+}
+
+static void
+fu_lenovo_thinklmi_bios_rollback_unknown_func(void)
+{
+	g_autoptr(FuSecurityAttr) attr =
+	    fu_lenovo_thinklmi_get_bios_rollback_attr("Disable", "Enable", "Other");
+	g_assert_cmpint(fu_security_attr_get_result(attr), ==, FWUPD_SECURITY_ATTR_RESULT_UNKNOWN);
+	g_assert_false(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_SUCCESS));
+	g_assert_true(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA));
+	g_assert_true(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_CAN_FIX));
+	g_assert_cmpstr(fu_security_attr_get_bios_setting_target_value(attr), ==, "Enable");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -201,5 +289,15 @@ main(int argc, char **argv)
 			fu_lenovo_thinklmi_bootorder_unlocked_func);
 	g_test_add_func("/fwupd/lenovo-think-lmi/reboot-pending",
 			fu_lenovo_thinklmi_reboot_pending_func);
+	g_test_add_func("/fwupd/lenovo-think-lmi/bios-rollback/disable",
+			fu_lenovo_thinklmi_bios_rollback_disable_func);
+	g_test_add_func("/fwupd/lenovo-think-lmi/bios-rollback/enable",
+			fu_lenovo_thinklmi_bios_rollback_enable_func);
+	g_test_add_func("/fwupd/lenovo-think-lmi/bios-rollback/no",
+			fu_lenovo_thinklmi_bios_rollback_no_func);
+	g_test_add_func("/fwupd/lenovo-think-lmi/bios-rollback/yes",
+			fu_lenovo_thinklmi_bios_rollback_yes_func);
+	g_test_add_func("/fwupd/lenovo-think-lmi/bios-rollback/unknown",
+			fu_lenovo_thinklmi_bios_rollback_unknown_func);
 	return g_test_run();
 }
