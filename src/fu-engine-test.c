@@ -4149,6 +4149,38 @@ fu_engine_modify_bios_settings_func(void)
 }
 
 static void
+fu_engine_modify_bios_settings_read_only_func(void)
+{
+	gboolean ret;
+	g_autoptr(FuContext) ctx = fu_context_new_full(FU_CONTEXT_FLAG_NO_QUIRKS);
+	g_autoptr(FuBiosSetting) attr = fu_bios_setting_new(ctx);
+	g_autoptr(FuEngine) engine = fu_engine_new(ctx);
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GHashTable) bios_settings =
+	    g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+
+	fu_bios_setting_set_id(attr, "com.acme.Absolute");
+	fu_bios_setting_set_current_value(attr, "Disabled");
+	ret = fu_context_add_bios_setting(ctx, attr, &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+
+	/* user requested the existing value */
+	g_hash_table_insert(bios_settings, g_strdup("com.acme.Absolute"), g_strdup("Disabled"));
+	ret = fu_engine_modify_bios_settings(engine, bios_settings, FALSE, &error);
+	g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_NOTHING_TO_DO);
+	g_assert_false(ret);
+	g_assert_false(fu_bios_setting_get_read_only(attr));
+	g_clear_error(&error);
+
+	/* policy requested the existing value */
+	ret = fu_engine_modify_bios_settings(engine, bios_settings, TRUE, &error);
+	g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_NOTHING_TO_DO);
+	g_assert_false(ret);
+	g_assert_true(fu_bios_setting_get_read_only(attr));
+}
+
+static void
 fu_engine_report_metadata_func(void)
 {
 	gboolean ret;
@@ -4269,5 +4301,7 @@ main(int argc, char **argv)
 	g_test_add_func("/fwupd/engine/plugin/composite-multistep",
 			fu_engine_plugin_composite_multistep_func);
 	g_test_add_func("/fwupd/engine/write-bios-attrs", fu_engine_modify_bios_settings_func);
+	g_test_add_func("/fwupd/engine/write-bios-attrs-read-only",
+			fu_engine_modify_bios_settings_read_only_func);
 	return g_test_run();
 }
