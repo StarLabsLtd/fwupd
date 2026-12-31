@@ -1215,6 +1215,14 @@ fu_mtd_device_fmap_prepare_firmware(FuMtdDevice *self,
 		}
 	}
 
+	/* the whole file is written, and not just the part from the FMAP onwards */
+	if (priv->fmap_regions->len == 0) {
+		g_autoptr(FuFirmware) firmware_raw = fu_firmware_new();
+		if (!fu_firmware_set_stream(firmware_raw, stream, error))
+			return NULL;
+		return g_steal_pointer(&firmware_raw);
+	}
+
 	/* success */
 	return g_steal_pointer(&firmware);
 }

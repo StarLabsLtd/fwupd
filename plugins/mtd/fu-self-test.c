@@ -19,6 +19,7 @@
 #include "fu-config-private.h"
 #include "fu-context-private.h"
 #include "fu-device-private.h"
+#include "fu-fmap-struct.h"
 #include "fu-mtd-device.h"
 #include "fu-mtd-ifd-device.h"
 #include "fu-security-attrs-private.h"
@@ -656,6 +657,105 @@ fu_test_mtd_device_fmap_func(gconstpointer user_data)
 	g_assert_true(ret);
 }
 
+#ifdef HAVE_MTD_USER_H
+static GBytes *
+fu_test_mtd_fmap_image_new(guint32 fmap_size, guint32 area_offset, guint32 area_size)
+{
+	g_autoptr(FuStructFmap) st = fu_struct_fmap_new();
+	g_autoptr(FuStructFmapArea) st_area = fu_struct_fmap_area_new();
+	g_autoptr(GByteArray) buf = g_byte_array_new();
+
+	/* FMAP at 0x100 */
+	fu_byte_array_set_size(buf, 0x100, 0xFF);
+	fu_struct_fmap_set_size(st, fmap_size);
+	fu_struct_fmap_set_nareas(st, 1);
+	fu_struct_fmap_area_set_offset(st_area, area_offset);
+	fu_struct_fmap_area_set_size(st_area, area_size);
+	fu_byte_array_append_array(buf, st->buf);
+	fu_byte_array_append_array(buf, st_area->buf);
+	fu_byte_array_set_size(buf, 0x1000, 0xFF);
+	return g_bytes_new(buf->data, buf->len);
+}
+
+static FuFirmware *
+fu_test_mtd_fmap_prepare_firmware(FuTest *self, GBytes *flash, GBytes *blob, GError **error)
+{
+	gboolean ret;
+	g_autoptr(FuDeviceEvent) event = fu_device_event_new("MtdReadFirmware");
+	g_autoptr(FuInputStream) stream = NULL;
+	g_autoptr(FuMtdDevice) device = NULL;
+	g_autoptr(FuProgress) progress = fu_progress_new(NULL);
+	g_autoptr(GError) error_local = NULL;
+
+	device = fu_test_mtd_device_new_for_security_attrs(self, FALSE, FALSE);
+	fu_device_event_set_bytes(event, "Data", flash);
+	fu_device_add_event(FU_DEVICE(device), event);
+	ret = fu_device_set_quirk_kv(FU_DEVICE(device),
+				     "MtdFmapOffset",
+				     "0x0",
+				     FU_CONTEXT_QUIRK_SOURCE_DB,
+				     &error_local);
+	g_assert_no_error(error_local);
+	g_assert_true(ret);
+	ret = fu_device_setup(FU_DEVICE(device), &error_local);
+	g_assert_no_error(error_local);
+	g_assert_true(ret);
+
+	stream = FWUPD_INPUT_STREAM(fwupd_memory_input_stream_new_from_bytes(blob));
+	return fu_device_prepare_firmware(FU_DEVICE(device),
+					  stream,
+					  progress,
+					  FU_FIRMWARE_PARSE_FLAG_CACHE_STREAM |
+					      FU_FIRMWARE_PARSE_FLAG_CACHE_BLOB,
+					  error);
+}
+#endif
+
+static void
+fu_test_mtd_device_fmap_whole_file_func(gconstpointer user_data)
+{
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
+	FuTest *self = (FuTest *)user_data;
+	gboolean ret;
+	g_autoptr(FuFirmware) firmware = NULL;
+	g_autoptr(GBytes) blob = fu_test_mtd_fmap_image_new(0x1000, 0x200, 0x80);
+	g_autoptr(GBytes) blob_write = NULL;
+	g_autoptr(GBytes) flash = fu_test_mtd_fmap_image_new(0x1000, 0x0, 0x100);
+	g_autoptr(GError) error = NULL;
+
+	/* with no regions, everything before the FMAP is written too */
+	firmware = fu_test_mtd_fmap_prepare_firmware(self, flash, blob, &error);
+	g_assert_no_error(error);
+	g_assert_cmpint(fu_firmware_get_size(firmware), ==, g_bytes_get_size(blob));
+	blob_write = fu_firmware_get_bytes(firmware, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(blob_write);
+	ret = fu_bytes_compare(blob_write, blob, &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+#endif
+}
+
+static void
+fu_test_mtd_device_fmap_cut_short_func(gconstpointer user_data)
+{
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
+	FuTest *self = (FuTest *)user_data;
+	g_autoptr(FuFirmware) firmware = NULL;
+	g_autoptr(GBytes) blob = fu_test_mtd_fmap_image_new(0x1001, 0x0, 0x100);
+	g_autoptr(GBytes) flash = fu_test_mtd_fmap_image_new(0x1000, 0x0, 0x100);
+	g_autoptr(GError) error = NULL;
+
+	firmware = fu_test_mtd_fmap_prepare_firmware(self, flash, blob, &error);
+	g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_INVALID_DATA);
+	g_assert_null(firmware);
+#endif
+}
+
 static void
 fu_test_mtd_device_uswid_func(gconstpointer user_data)
 {
@@ -787,6 +887,12 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/device/uswid", self, fu_test_mtd_device_uswid_func);
 	g_test_add_data_func("/mtd/device/ifd", self, fu_test_mtd_device_ifd_func);
 	g_test_add_data_func("/mtd/device/fmap", self, fu_test_mtd_device_fmap_func);
+	g_test_add_data_func("/mtd/device/fmap/whole-file",
+			     self,
+			     fu_test_mtd_device_fmap_whole_file_func);
+	g_test_add_data_func("/mtd/device/fmap/cut-short",
+			     self,
+			     fu_test_mtd_device_fmap_cut_short_func);
 	g_test_add_data_func("/mtd/device/smbios", self, fu_test_mtd_device_smbios_func);
 	return g_test_run();
 }
