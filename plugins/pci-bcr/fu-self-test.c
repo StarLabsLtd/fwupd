@@ -93,6 +93,8 @@ fu_pci_bcr_plugin_no_device_func(void)
 	g_assert_cmpint(fu_security_attr_get_result(attr_bioswe),
 			==,
 			FWUPD_SECURITY_ATTR_RESULT_NOT_FOUND);
+	g_assert_true(
+	    fu_security_attr_has_flag(attr_bioswe, FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA));
 
 	attr_ble =
 	    fu_security_attrs_get_by_appstream_id(attrs, FWUPD_SECURITY_ATTR_ID_SPI_BLE, NULL);
@@ -100,6 +102,7 @@ fu_pci_bcr_plugin_no_device_func(void)
 	g_assert_cmpint(fu_security_attr_get_result(attr_ble),
 			==,
 			FWUPD_SECURITY_ATTR_RESULT_NOT_FOUND);
+	g_assert_true(fu_security_attr_has_flag(attr_ble, FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA));
 
 	attr_smm =
 	    fu_security_attrs_get_by_appstream_id(attrs, FWUPD_SECURITY_ATTR_ID_SPI_SMM_BWP, NULL);
@@ -107,6 +110,7 @@ fu_pci_bcr_plugin_no_device_func(void)
 	g_assert_cmpint(fu_security_attr_get_result(attr_smm),
 			==,
 			FWUPD_SECURITY_ATTR_RESULT_NOT_FOUND);
+	g_assert_true(fu_security_attr_has_flag(attr_smm, FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA));
 }
 
 static void
