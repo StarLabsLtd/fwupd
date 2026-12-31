@@ -745,7 +745,7 @@ fu_input_stream_find(FuInputStream *stream,
 	g_autoptr(GByteArray) buf_acc = g_byte_array_new();
 	const gsize blocksz = 0x10000;
 	gsize offset_add = 0;
-	gsize offset_cur = offset;
+	g_autofree guint8 *buf_tmp = g_malloc0(blocksz);
 
 	g_return_val_if_fail(FWUPD_IS_INPUT_STREAM(stream), FALSE);
 	g_return_val_if_fail(buf != NULL, FALSE);
@@ -753,23 +753,26 @@ fu_input_stream_find(FuInputStream *stream,
 	g_return_val_if_fail(bufsz < blocksz, FALSE);
 	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
+	/* seek to start */
+	if (G_IS_SEEKABLE(stream) && g_seekable_can_seek(G_SEEKABLE(stream))) {
+		if (!g_seekable_seek(G_SEEKABLE(stream), offset, G_SEEK_SET, NULL, error))
+			return FALSE;
+	}
 	while (TRUE) {
-		g_autoptr(GByteArray) buf_tmp = NULL;
+		gsize sz = 0;
 		g_autoptr(GError) error_local = NULL;
 
 		/* read more data */
-		buf_tmp = fu_input_stream_read_byte_array(stream,
-							  offset_cur,
-							  blocksz,
-							  NULL,
-							  &error_local);
-		if (buf_tmp == NULL) {
-			if (g_error_matches(error_local, FWUPD_ERROR, FWUPD_ERROR_INVALID_FILE))
-				break;
-			g_propagate_error(error, g_steal_pointer(&error_local));
+		if (!fu_input_stream_read_all(stream, buf_tmp, blocksz, &sz, NULL, &error_local)) {
+			g_set_error_literal(error,
+					    FWUPD_ERROR,
+					    FWUPD_ERROR_READ,
+					    error_local->message);
 			return FALSE;
 		}
-		g_byte_array_append(buf_acc, buf_tmp->data, buf_tmp->len);
+		if (sz == 0)
+			break;
+		g_byte_array_append(buf_acc, buf_tmp, sz);
 
 		/* we found something */
 		if (fu_memmem_safe(buf_acc->data, buf_acc->len, buf, bufsz, offset_found, NULL)) {
@@ -783,9 +786,6 @@ fu_input_stream_find(FuInputStream *stream,
 			offset_add += buf_acc->len - bufsz;
 			g_byte_array_remove_range(buf_acc, 0, buf_acc->len - bufsz);
 		}
-
-		/* move the offset */
-		offset_cur += buf_tmp->len;
 	}
 	g_set_error(error,
 		    FWUPD_ERROR,

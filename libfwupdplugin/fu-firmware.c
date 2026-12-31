@@ -924,6 +924,10 @@ fu_firmware_validate_with_magic(FuFirmware *self,
 					  offset,
 					  &offset_tmp,
 					  &error_local)) {
+			if (!g_error_matches(error_local, FWUPD_ERROR, FWUPD_ERROR_NOT_FOUND)) {
+				g_propagate_error(error, g_steal_pointer(&error_local));
+				return FALSE;
+			}
 			g_debug("ignoring: %s", error_local->message);
 			continue;
 		}
@@ -936,6 +940,10 @@ fu_firmware_validate_with_magic(FuFirmware *self,
 		offset_tmp -= patch->offset;
 		g_debug("found magic at 0x%zx", offset_tmp);
 		if (!klass->validate(self, stream, offset_tmp, &error_local)) {
+			if (!g_error_matches(error_local, FWUPD_ERROR, FWUPD_ERROR_INVALID_DATA)) {
+				g_propagate_error(error, g_steal_pointer(&error_local));
+				return FALSE;
+			}
 			g_debug("ignoring: %s", error_local->message);
 			continue;
 		}

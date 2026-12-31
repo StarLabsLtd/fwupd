@@ -18,8 +18,10 @@ fu_input_stream_find_func(void)
 	const gchar *needle2 = "XXX";
 	gboolean ret;
 	gsize offset = 0;
+	g_autoptr(GByteArray) buf = g_byte_array_new();
 	g_autoptr(GError) error = NULL;
 	g_autoptr(FuInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream2 = NULL;
 
 	stream =
 	    FWUPD_INPUT_STREAM(fwupd_memory_input_stream_new_from_data((const guint8 *)haystack,
@@ -45,6 +47,21 @@ fu_input_stream_find_func(void)
 	g_assert_no_error(error);
 	g_assert_true(ret);
 	g_assert_cmpint(offset, ==, 54);
+
+	/* find match split between the second and third 64KiB blocks */
+	fu_byte_array_set_size(buf, 0x20000 - 4, 0x0);
+	g_byte_array_append(buf, (const guint8 *)needle1, strlen(needle1));
+	stream2 =
+	    FWUPD_INPUT_STREAM(fwupd_memory_input_stream_new_from_data(buf->data, buf->len, NULL));
+	ret = fu_input_stream_find(stream2,
+				   (const guint8 *)needle1,
+				   strlen(needle1),
+				   0x0,
+				   &offset,
+				   &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+	g_assert_cmpint(offset, ==, 0x20000 - 4);
 
 	ret = fu_input_stream_find(stream,
 				   (const guint8 *)needle2,
