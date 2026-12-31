@@ -57,7 +57,6 @@ if get_option('tests')
   )
   install_data(
     [
-      'tests/mtd-fmap.builder.json',
       'tests/mtd-ifd.builder.json',
       'tests/mtd-uswid.builder.json',
       'tests/mtd-fwupd.conf',

@@ -24,11 +24,7 @@ typedef struct {
 	guint64 metadata_size;
 	gchar *mtd_type;
 	FuMtdIntelSpiFlags intel_spi_flags;
-
-	/* FMAP specific */
-	GPtrArray *fmap_regions;
-	FuFirmware *fmap_firmware;
-	guint64 fmap_offset;
+	gboolean has_fmap_quirk;
 } FuMtdDevicePrivate;
 
 G_DEFINE_TYPE_WITH_PRIVATE(FuMtdDevice, fu_mtd_device, FU_TYPE_UDEV_DEVICE)
@@ -49,11 +45,6 @@ fu_mtd_device_to_string(FuDevice *device, guint idt, GString *str)
 	fwupd_codec_string_append_hex(str, idt, "MetadataSize", priv->metadata_size);
 	fwupd_codec_string_append(str, idt, "MtdType", priv->mtd_type);
 	fwupd_codec_string_append(str, idt, "IntelSpiFlags", intel_spi_flags);
-	fwupd_codec_string_append_hex(str, idt, "FmapOffset", priv->fmap_offset);
-	if (priv->fmap_regions->len > 0) {
-		g_autofree gchar *fmap_regions = fu_strjoin(",", priv->fmap_regions);
-		fwupd_codec_string_append(str, idt, "FmapRegions", fmap_regions);
-	}
 }
 
 static gchar *
@@ -219,67 +210,6 @@ fu_mtd_device_metadata_load_uswid(FuMtdDevice *self, FuInputStream *stream, GErr
 }
 
 static gboolean
-fu_mtd_device_metadata_load_fmap(FuMtdDevice *self, FuInputStream *stream, GError **error)
-{
-	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
-	g_autoptr(FuFirmware) firmware = fu_fmap_firmware_new();
-	g_autoptr(FuFirmware) firmware_sbom = fu_uswid_firmware_new();
-	g_autoptr(FuFirmware) img0 = NULL;
-	g_autoptr(FuInputStream) stream_sbom = NULL;
-	g_autoptr(GPtrArray) imgs = NULL;
-
-	/* parse as firmware image */
-	if (!fu_firmware_parse_stream(firmware,
-				      stream,
-				      priv->fmap_offset,
-				      FU_FIRMWARE_PARSE_FLAG_CACHE_STREAM |
-					  FU_FIRMWARE_PARSE_FLAG_ONLY_PARTITION_LAYOUT,
-				      error)) {
-		g_prefix_error_literal(error, "failed to parse image: ");
-		return FALSE;
-	}
-	g_set_object(&priv->fmap_firmware, firmware);
-	stream_sbom = fu_firmware_get_image_by_id_stream(firmware, "SBOM", error);
-	if (stream_sbom == NULL) {
-		g_prefix_error_literal(error, "no SBOM image: ");
-		return FALSE;
-	}
-
-	if (!fu_firmware_parse_stream(firmware_sbom,
-				      stream_sbom,
-				      0x0,
-				      FU_FIRMWARE_PARSE_FLAG_NONE,
-				      error)) {
-		g_prefix_error_literal(error, "failed to parse uSWID from FMAP SBOM image: ");
-		return FALSE;
-	}
-
-	/* coSWID, so find correct image */
-	imgs = fu_firmware_get_images(firmware_sbom);
-	for (guint i = 0; i < imgs->len; i++) {
-		FuFirmware *img = g_ptr_array_index(imgs, i);
-		if (!FU_IS_COSWID_FIRMWARE(img))
-			continue;
-		if (g_strcmp0(fu_coswid_firmware_get_persistent_id(FU_COSWID_FIRMWARE(img)),
-			      "org.coreboot.rocks") == 0 ||
-		    g_strcmp0(fu_coswid_firmware_get_device_id(FU_COSWID_FIRMWARE(img)),
-			      "SI_BIOS") == 0) {
-			return fu_mtd_device_metadata_ensure_version_from_image(self, img, error);
-		}
-	}
-
-	/* fallback to the *first* image */
-	img0 = fu_firmware_get_image_by_idx(firmware_sbom, 0, error);
-	if (img0 == NULL) {
-		g_prefix_error_literal(error, "no first image: ");
-		return FALSE;
-	}
-
-	/* success */
-	return fu_mtd_device_metadata_ensure_version_from_image(self, img0, error);
-}
-
-static gboolean
 fu_mtd_device_metadata_load_ifd(FuMtdDevice *self, FuInputStream *stream, GError **error)
 {
 	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
@@ -330,10 +260,6 @@ fu_mtd_device_metadata_load_versions(FuMtdDevice *self, GError **error)
 	stream = fu_mtd_device_read_stream(self, NULL, error);
 	if (stream == NULL)
 		return FALSE;
-
-	/* read FMAP, which may have an SBOM section */
-	if (firmware_gtype == FU_TYPE_FMAP_FIRMWARE)
-		return fu_mtd_device_metadata_load_fmap(self, stream, error);
 
 	/* add each IFD image as a sub-device */
 	if (firmware_gtype == FU_TYPE_IFD_FIRMWARE)
@@ -880,6 +806,13 @@ fu_mtd_device_probe(FuDevice *device, GError **error)
 	}
 #endif
 
+	/* writing without the FMAP checks is not safe, and adding the updatable flag above
+	 * overrides any existing inhibit */
+	if (priv->has_fmap_quirk || fu_device_get_firmware_gtype(device) == FU_TYPE_FMAP_FIRMWARE) {
+		fu_device_uninhibit(device, "fmap");
+		fu_device_inhibit(device, "fmap", "coreboot FMAP is no longer supported");
+	}
+
 	/* success */
 	return TRUE;
 }
@@ -1167,72 +1100,13 @@ fu_mtd_device_write_image(FuMtdDevice *self, FuFirmware *img, FuProgress *progre
 }
 
 static FuFirmware *
-fu_mtd_device_fmap_prepare_firmware(FuMtdDevice *self,
-				    FuInputStream *stream,
-				    FuFirmwareParseFlags flags,
-				    GError **error)
-{
-	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
-	g_autoptr(FuFirmware) firmware = fu_fmap_firmware_new();
-
-	/* parse FMAP header */
-	if (!fu_firmware_parse_stream(firmware, stream, priv->fmap_offset, flags, error))
-		return NULL;
-
-	/* check each FMAP area in order */
-	for (guint i = 0; i < priv->fmap_regions->len; i++) {
-		const gchar *fmap_region = g_ptr_array_index(priv->fmap_regions, i);
-		g_autoptr(FuFirmware) img_device = NULL;
-		g_autoptr(FuFirmware) img_firmware = NULL;
-
-		img_device = fu_firmware_get_image_by_id(priv->fmap_firmware, fmap_region, error);
-		if (img_device == NULL)
-			return NULL;
-		img_firmware = fu_firmware_get_image_by_id(firmware, fmap_region, error);
-		if (img_firmware == NULL)
-			return NULL;
-
-		/* check they're compatible */
-		if (fu_firmware_get_offset(img_device) != fu_firmware_get_offset(img_firmware)) {
-			g_set_error(error,
-				    FWUPD_ERROR,
-				    FWUPD_ERROR_INVALID_FILE,
-				    "FMAP region %s moved, device @0x%x and firmware @0x%x",
-				    fmap_region,
-				    (guint)fu_firmware_get_offset(img_device),
-				    (guint)fu_firmware_get_offset(img_firmware));
-			return NULL;
-		}
-		if (fu_firmware_get_size(img_device) != fu_firmware_get_size(img_firmware)) {
-			g_set_error(error,
-				    FWUPD_ERROR,
-				    FWUPD_ERROR_INVALID_FILE,
-				    "FMAP region %s size mismatch, device 0x%zx and firmware 0x%zx",
-				    fmap_region,
-				    fu_firmware_get_size(img_device),
-				    fu_firmware_get_size(img_firmware));
-			return NULL;
-		}
-	}
-
-	/* success */
-	return g_steal_pointer(&firmware);
-}
-
-static FuFirmware *
 fu_mtd_device_prepare_firmware(FuDevice *device,
 			       FuInputStream *stream,
 			       FuProgress *progress,
 			       FuFirmwareParseFlags flags,
 			       GError **error)
 {
-	FuMtdDevice *self = FU_MTD_DEVICE(device);
-	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
 	g_autoptr(FuFirmware) firmware = fu_firmware_new();
-
-	/* FMAP */
-	if (priv->fmap_firmware != NULL)
-		return fu_mtd_device_fmap_prepare_firmware(self, stream, flags, error);
 
 	/* plain blob */
 	if (!fu_firmware_parse_stream(firmware, stream, 0x0, flags, error))
@@ -1248,7 +1122,6 @@ fu_mtd_device_write_firmware(FuDevice *device,
 			     GError **error)
 {
 	FuMtdDevice *self = FU_MTD_DEVICE(device);
-	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
 	gsize streamsz = 0;
 	g_autoptr(FuInputStream) stream = NULL;
 
@@ -1269,30 +1142,7 @@ fu_mtd_device_write_firmware(FuDevice *device,
 	}
 
 	/* just a random blob */
-	if (priv->fmap_regions->len == 0)
-		return fu_mtd_device_write_stream(self, stream, 0, progress, error);
-
-	/* write each area in order */
-	fu_progress_set_id(progress, G_STRLOC);
-	fu_progress_set_steps(progress, priv->fmap_regions->len);
-	for (guint i = 0; i < priv->fmap_regions->len; i++) {
-		const gchar *fmap_region = g_ptr_array_index(priv->fmap_regions, i);
-		g_autoptr(FuFirmware) img = NULL;
-
-		img = fu_firmware_get_image_by_id(firmware, fmap_region, error);
-		if (img == NULL) {
-			g_prefix_error(error, "no FMAP region %s: ", fmap_region);
-			return FALSE;
-		}
-		if (!fu_mtd_device_write_image(self, img, fu_progress_get_child(progress), error)) {
-			g_prefix_error(error, "failed to write %s: ", fmap_region);
-			return FALSE;
-		}
-		fu_progress_step_done(progress);
-	}
-
-	/* success */
-	return TRUE;
+	return fu_mtd_device_write_stream(self, stream, 0, progress, error);
 }
 
 static gboolean
@@ -1318,36 +1168,10 @@ fu_mtd_device_set_quirk_kv(FuDevice *device, const gchar *key, const gchar *valu
 				   FU_INTEGER_BASE_AUTO,
 				   error);
 	}
-	if (g_strcmp0(key, "MtdFmapOffset") == 0) {
-		if (!fu_strtoull(value,
-				 &priv->fmap_offset,
-				 0x0,
-				 G_MAXUINT32,
-				 FU_INTEGER_BASE_AUTO,
-				 error))
-			return FALSE;
-		fu_device_set_firmware_gtype(device, FU_TYPE_FMAP_FIRMWARE);
-		return TRUE;
-	}
-	if (g_strcmp0(key, "MtdFmapRegions") == 0) {
-		g_auto(GStrv) split = g_strsplit(value, ",", 0);
-		for (guint i = 0; split != NULL && split[i] != NULL; i++) {
-			if (split[i][0] == '\0') {
-				g_set_error_literal(error,
-						    FWUPD_ERROR,
-						    FWUPD_ERROR_NOT_SUPPORTED,
-						    "an empty region is not supported");
-				return FALSE;
-			}
-			g_ptr_array_add(priv->fmap_regions, fu_strstrip(split[i]));
-		}
-		if (priv->fmap_regions->len == 0) {
-			g_set_error_literal(error,
-					    FWUPD_ERROR,
-					    FWUPD_ERROR_NOT_SUPPORTED,
-					    "regions cannot be empty");
-			return FALSE;
-		}
+
+	/* no longer supported, so updates are inhibited in ->probe() */
+	if (g_strcmp0(key, "MtdFmapRegions") == 0 || g_strcmp0(key, "MtdFmapOffset") == 0) {
+		priv->has_fmap_quirk = TRUE;
 		return TRUE;
 	}
 
@@ -1362,9 +1186,7 @@ fu_mtd_device_set_quirk_kv(FuDevice *device, const gchar *key, const gchar *valu
 static void
 fu_mtd_device_init(FuMtdDevice *self)
 {
-	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
 	g_type_ensure(FU_TYPE_USWID_FIRMWARE);
-	priv->fmap_regions = g_ptr_array_new_with_free_func(g_free);
 	fu_device_set_summary(FU_DEVICE(self), "Memory Technology Device");
 	fu_device_add_protocol(FU_DEVICE(self), "org.infradead.mtd");
 	fu_device_add_flag(FU_DEVICE(self), FWUPD_DEVICE_FLAG_INTERNAL);
@@ -1387,10 +1209,7 @@ fu_mtd_device_finalize(GObject *object)
 {
 	FuMtdDevice *self = FU_MTD_DEVICE(object);
 	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
-	g_ptr_array_unref(priv->fmap_regions);
 	g_free(priv->mtd_type);
-	if (priv->fmap_firmware != NULL)
-		g_object_unref(priv->fmap_firmware);
 	G_OBJECT_CLASS(fu_mtd_device_parent_class)->finalize(object);
 }
 

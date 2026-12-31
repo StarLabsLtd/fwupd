@@ -53,6 +53,11 @@ This would allow fwupd to read the MTD image data, look for a [uSWID](https://gi
 data section and then parse the metadata from that. Any of the firmware formats supported by
 `fwupdtool get-firmware-gtypes` that can provide a version can be used.
 
+To test with a real firmware image but without the hardware, create an MTD device in RAM, here with
+a size of 32 MiB:
+
+    sudo modprobe mtdram total_size=32768
+
 ## Quirk Use
 
 This plugin uses the following plugin-specific quirks:
@@ -64,26 +69,6 @@ to avoid dumping a huge amount of MTD data to access a tiny chunk of data that w
 known offset.
 
 Since: 1.9.1
-
-### MtdFmapRegions
-
-A comma-separated list of region names that should be written to the device as images in the
-specified order. Each image should have the required offset set as a physical address.
-
-This can be used to selectively target coreboot FMAP regions.
-
-Since: 2.0.17
-
-### MtdFmapOffset
-
-An offset where the `__FMAP__` header can be found, for example `0x1090000`.
-
-This can be used to avoid loading and searching the entire SPI rom for a FMAP image.
-If this option is set then the device `FirmwareGType` is automatically set to `FuFmapFirmware`.
-
-To test actual firmware blobs with mtram, use `sudo modprobe mtdram total_size=32768`
-
-Since: 2.0.17
 
 ### MtdMetadataSize
 
@@ -99,6 +84,12 @@ This uses a version from the DMI BIOS version string, falling back to a `pair` v
 using the BIOS major and minor release.
 
 Since: 2.0.18
+
+### coreboot FMAP
+
+Support for coreboot FMAP images has been removed. Updates are blocked for a device that still sets
+`MtdFmapRegions`, `MtdFmapOffset` or `FirmwareGType = FuFmapFirmware`. Remove the setting to allow
+updates again; the whole image is then written, without checking for an FMAP.
 
 ## Vendor ID Security
 

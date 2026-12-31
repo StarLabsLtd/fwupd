@@ -103,18 +103,12 @@ fu_test_mtd_device_write_sysfs_attr(const gchar *sysfs_path, const gchar *attr, 
 	g_assert_no_error(error);
 }
 
-static FuMtdDevice *
-fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboolean locked)
+static FuDevice *
+fu_test_mtd_device_new_for_sysfs(FuTest *self, FuTemporaryDirectory *tmpdir)
 {
-	gboolean ret;
+	FuDevice *device;
 	g_autofree gchar *sysfs_path = NULL;
-	g_autoptr(FuDevice) device = NULL;
-	g_autoptr(FuTemporaryDirectory) tmpdir = NULL;
-	g_autoptr(GError) error = NULL;
 
-	tmpdir = fu_temporary_directory_new("mtd-security-attrs", &error);
-	g_assert_no_error(error);
-	g_assert_nonnull(tmpdir);
 	sysfs_path =
 	    fu_temporary_directory_build(tmpdir, "sys", "devices", "virtual", "mtd", "mtd0", NULL);
 	g_assert_cmpint(g_mkdir_with_parents(sysfs_path, 0700), ==, 0);
@@ -129,6 +123,21 @@ fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboo
 	fu_device_set_plugin(device, "mtd");
 	fu_udev_device_set_subsystem(FU_UDEV_DEVICE(device), "mtd");
 	fu_udev_device_set_devtype(FU_UDEV_DEVICE(device), "mtd");
+	return device;
+}
+
+static FuMtdDevice *
+fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboolean locked)
+{
+	gboolean ret;
+	g_autoptr(FuDevice) device = NULL;
+	g_autoptr(FuTemporaryDirectory) tmpdir = NULL;
+	g_autoptr(GError) error = NULL;
+
+	tmpdir = fu_temporary_directory_new("mtd-security-attrs", &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(tmpdir);
+	device = fu_test_mtd_device_new_for_sysfs(self, tmpdir);
 	ret = fu_device_probe(device, &error);
 	g_assert_no_error(error);
 	g_assert_true(ret);
@@ -427,55 +436,79 @@ fu_test_mtd_device_quirk_metadata_size_func(gconstpointer user_data)
 }
 
 static void
-fu_test_mtd_device_quirk_fmap_offset_func(gconstpointer user_data)
+fu_test_mtd_device_quirk_fmap_func(gconstpointer user_data)
 {
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
 	FuTest *self = (FuTest *)user_data;
-	gboolean ret;
-	g_autoptr(FuDevice) device = g_object_new(FU_TYPE_MTD_DEVICE, "context", self->ctx, NULL);
+	const gchar *reason = "coreboot FMAP is no longer supported";
+	struct {
+		const gchar *mtd_flags;
+		const gchar *key;
+		const gchar *value;
+		gboolean updatable;
+		gboolean updatable_hidden;
+		const gchar *update_error;
+	} items[] = {
+	    {"0x400", NULL, NULL, TRUE, FALSE, NULL},
+	    {"0x400", "FirmwareGType", "FuUswidFirmware", TRUE, FALSE, NULL},
+	    {"0x400", "FirmwareGType", "FuIfdFirmware", TRUE, FALSE, NULL},
+	    {"0x400", "FirmwareGType", "FuFmapFirmware", FALSE, TRUE, reason},
+	    {"0x400", "MtdFmapOffset", "0x1000", FALSE, TRUE, reason},
+	    {"0x400", "MtdFmapRegions", "COREBOOT", FALSE, TRUE, reason},
+	    /* read-only */
+	    {"0x0", "MtdFmapRegions", "COREBOOT", FALSE, FALSE, reason},
+	};
+	g_autoptr(FuTemporaryDirectory) tmpdir = NULL;
 	g_autoptr(GError) error = NULL;
 
-	ret = fu_device_set_quirk_kv(device,
-				     "MtdFmapOffset",
-				     "0x500",
-				     FU_CONTEXT_QUIRK_SOURCE_DB,
-				     &error);
+	/* so the types can be found by name */
+	g_type_ensure(FU_TYPE_FMAP_FIRMWARE);
+	g_type_ensure(FU_TYPE_IFD_FIRMWARE);
+
+	tmpdir = fu_temporary_directory_new("mtd-fmap", &error);
 	g_assert_no_error(error);
-	g_assert_true(ret);
-	g_assert_cmpint(fu_device_get_firmware_gtype(device), ==, FU_TYPE_FMAP_FIRMWARE);
-}
+	g_assert_nonnull(tmpdir);
 
-static void
-fu_test_mtd_device_quirk_fmap_regions_func(gconstpointer user_data)
-{
-	FuTest *self = (FuTest *)user_data;
-	gboolean ret;
-	g_autoptr(FuDevice) device = g_object_new(FU_TYPE_MTD_DEVICE, "context", self->ctx, NULL);
-	g_autoptr(GError) error = NULL;
+	for (guint i = 0; i < G_N_ELEMENTS(items); i++) {
+		gboolean ret;
+		g_autoptr(FuDevice) device = fu_test_mtd_device_new_for_sysfs(self, tmpdir);
 
-	ret = fu_device_set_quirk_kv(device,
-				     "MtdFmapRegions",
-				     "SBOM,FMAP",
-				     FU_CONTEXT_QUIRK_SOURCE_DB,
-				     &error);
-	g_assert_no_error(error);
-	g_assert_true(ret);
-}
+		g_test_message("%s=%s flags=%s", items[i].key, items[i].value, items[i].mtd_flags);
+		fu_test_mtd_device_write_sysfs_attr(
+		    fu_udev_device_get_sysfs_path(FU_UDEV_DEVICE(device)),
+		    "flags",
+		    items[i].mtd_flags);
+		if (items[i].key != NULL) {
+			ret = fu_device_set_quirk_kv(device,
+						     items[i].key,
+						     items[i].value,
+						     FU_CONTEXT_QUIRK_SOURCE_DB,
+						     &error);
+			g_assert_no_error(error);
+			g_assert_true(ret);
+		}
 
-static void
-fu_test_mtd_device_quirk_fmap_regions_empty_func(gconstpointer user_data)
-{
-	FuTest *self = (FuTest *)user_data;
-	gboolean ret;
-	g_autoptr(FuDevice) device = g_object_new(FU_TYPE_MTD_DEVICE, "context", self->ctx, NULL);
-	g_autoptr(GError) error = NULL;
-
-	ret = fu_device_set_quirk_kv(device,
-				     "MtdFmapRegions",
-				     ",",
-				     FU_CONTEXT_QUIRK_SOURCE_DB,
-				     &error);
-	g_assert_false(ret);
-	g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_NOT_SUPPORTED);
+		/* a udev change event probes again */
+		for (guint j = 0; j < 2; j++) {
+			ret = j == 0 ? fu_device_probe(device, &error)
+				     : fu_device_rescan(device, &error);
+			g_assert_no_error(error);
+			g_assert_true(ret);
+			g_assert_cmpint(fu_device_has_flag(device, FWUPD_DEVICE_FLAG_UPDATABLE),
+					==,
+					items[i].updatable);
+			g_assert_cmpint(
+			    fu_device_has_flag(device, FWUPD_DEVICE_FLAG_UPDATABLE_HIDDEN),
+			    ==,
+			    items[i].updatable_hidden);
+			g_assert_cmpstr(fu_device_get_update_error(device),
+					==,
+					items[i].update_error);
+		}
+	}
+#endif
 }
 
 static void
@@ -611,52 +644,6 @@ fu_test_mtd_device_ifd_func(gconstpointer user_data)
 }
 
 static void
-fu_test_mtd_device_fmap_func(gconstpointer user_data)
-{
-	FuTest *self = (FuTest *)user_data;
-	gboolean ret;
-	g_autoptr(FuMtdDevice) device = NULL;
-	g_autoptr(FuFirmware) firmware = NULL;
-	g_autoptr(FuProgress) progress = fu_progress_new(NULL);
-	g_autoptr(GError) error = NULL;
-
-	/* find correct device */
-	device = fu_test_mtd_find_mtdram(self->ctx, &error);
-	if (device == NULL) {
-		g_test_skip(error->message);
-		return;
-	}
-
-	/* write the FMAP image */
-	firmware = fu_test_mtd_prepare_mtdram_device(device,
-						     FU_TYPE_FMAP_FIRMWARE,
-						     "mtd-fmap.builder.json");
-	g_assert_nonnull(firmware);
-
-	/* re-probe image */
-	ret = fu_device_setup(FU_DEVICE(device), &error);
-	g_assert_no_error(error);
-	g_assert_true(ret);
-	g_assert_cmpstr(fu_device_get_version(device), ==, "456");
-
-	/* re-write firmware, this time in chunks */
-	ret = fu_device_set_quirk_kv(FU_DEVICE(device),
-				     "MtdFmapRegions",
-				     "SBOM,FMAP",
-				     FU_CONTEXT_QUIRK_SOURCE_DB,
-				     &error);
-	g_assert_no_error(error);
-	g_assert_true(ret);
-	ret = fu_device_write_firmware(FU_DEVICE(device),
-				       firmware,
-				       progress,
-				       FWUPD_INSTALL_FLAG_NONE,
-				       &error);
-	g_assert_no_error(error);
-	g_assert_true(ret);
-}
-
-static void
 fu_test_mtd_device_uswid_func(gconstpointer user_data)
 {
 	FuTest *self = (FuTest *)user_data;
@@ -768,15 +755,7 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/device/quirk/metadata-size",
 			     self,
 			     fu_test_mtd_device_quirk_metadata_size_func);
-	g_test_add_data_func("/mtd/device/quirk/fmap-offset",
-			     self,
-			     fu_test_mtd_device_quirk_fmap_offset_func);
-	g_test_add_data_func("/mtd/device/quirk/fmap-regions",
-			     self,
-			     fu_test_mtd_device_quirk_fmap_regions_func);
-	g_test_add_data_func("/mtd/device/quirk/fmap-regions-empty",
-			     self,
-			     fu_test_mtd_device_quirk_fmap_regions_empty_func);
+	g_test_add_data_func("/mtd/device/quirk/fmap", self, fu_test_mtd_device_quirk_fmap_func);
 	g_test_add_data_func("/mtd/device/quirk/unknown",
 			     self,
 			     fu_test_mtd_device_quirk_unknown_func);
@@ -786,7 +765,6 @@ main(int argc, char **argv)
 			     fu_test_mtd_device_read_firmware_invalid_gtype_func);
 	g_test_add_data_func("/mtd/device/uswid", self, fu_test_mtd_device_uswid_func);
 	g_test_add_data_func("/mtd/device/ifd", self, fu_test_mtd_device_ifd_func);
-	g_test_add_data_func("/mtd/device/fmap", self, fu_test_mtd_device_fmap_func);
 	g_test_add_data_func("/mtd/device/smbios", self, fu_test_mtd_device_smbios_func);
 	return g_test_run();
 }
