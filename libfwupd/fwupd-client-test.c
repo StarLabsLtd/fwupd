@@ -8,6 +8,7 @@
 
 #include "fwupd-client-private.h"
 #include "fwupd-client-sync.h"
+#include "fwupd-common.h"
 #include "fwupd-error.h"
 #include "fwupd-test.h"
 
@@ -525,6 +526,104 @@ fwupd_client_remotes_func(void)
 	g_assert_null(remote3);
 }
 
+static void
+fwupd_client_first_dbus_error_cb(GDBusConnection *connection,
+				 const gchar *sender,
+				 const gchar *object_path,
+				 const gchar *interface_name,
+				 const gchar *method_name,
+				 GVariant *parameters,
+				 GDBusMethodInvocation *invocation,
+				 gpointer user_data)
+{
+	if (g_strcmp0(method_name, "SetBiosSettings") == 0) {
+		g_dbus_method_invocation_return_dbus_error(
+		    invocation,
+		    fwupd_error_to_string(GPOINTER_TO_INT(user_data)),
+		    "Could not set BIOS settings: access denied");
+		return;
+	}
+	g_dbus_method_invocation_return_value(invocation, NULL);
+}
+
+static void
+fwupd_client_first_dbus_error_func(gconstpointer user_data)
+{
+	const gchar *xml =
+	    "<node><interface name='" FWUPD_DBUS_INTERFACE "'>"
+	    "<method name='SetHints'><arg type='a{ss}' direction='in'/></method>"
+	    "<method name='SetFeatureFlags'><arg type='t' direction='in'/></method>"
+	    "<method name='SetBiosSettings'><arg type='a{ss}' direction='in'/></method>"
+	    "</interface></node>";
+	const GDBusInterfaceVTable vtable = {.method_call = fwupd_client_first_dbus_error_cb};
+	guint registration;
+	guint name_reply;
+	g_autoptr(GTestDBus) bus = NULL;
+	g_autoptr(GDBusConnection) connection = NULL;
+	g_autoptr(GDBusNodeInfo) node = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GHashTable) settings = NULL;
+	g_autoptr(GVariant) reply = NULL;
+	g_autoptr(FwupdClient) client = NULL;
+
+	if (!g_test_subprocess()) {
+		/* nocheck:blocked -- package builds may lack the test bus executable */
+		g_autofree gchar *dbus_daemon = g_find_program_in_path("dbus-daemon");
+		if (dbus_daemon == NULL) {
+			g_test_skip("no dbus-daemon");
+			return;
+		}
+		/* keep the first reply independent of earlier uses of FWUPD_ERROR */
+		g_test_trap_subprocess(NULL, 15 * G_USEC_PER_SEC, G_TEST_SUBPROCESS_DEFAULT);
+		g_test_trap_assert_passed();
+		return;
+	}
+
+	/* a desktop resolver opens the session bus, and g_test_dbus_down() may then hang */
+	(void)g_setenv("GIO_USE_PROXY_RESOLVER", "dummy", TRUE);
+	bus = g_test_dbus_new(G_TEST_DBUS_NONE);
+	g_test_dbus_up(bus);
+	g_assert_true(g_setenv("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address(bus), TRUE));
+	connection = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, &error);
+	g_assert_no_error(error);
+	g_dbus_connection_set_exit_on_close(connection, FALSE);
+
+	node = g_dbus_node_info_new_for_xml(xml, &error);
+	g_assert_no_error(error);
+	registration = g_dbus_connection_register_object(connection,
+							 FWUPD_DBUS_PATH,
+							 node->interfaces[0],
+							 &vtable,
+							 (gpointer)user_data,
+							 NULL,
+							 &error);
+	g_assert_no_error(error);
+	g_assert_cmpuint(registration, >, 0);
+	reply = g_dbus_connection_call_sync(connection,
+					    "org.freedesktop.DBus",
+					    "/org/freedesktop/DBus",
+					    "org.freedesktop.DBus",
+					    "RequestName",
+					    g_variant_new("(su)", FWUPD_DBUS_SERVICE, 0u),
+					    G_VARIANT_TYPE("(u)"),
+					    G_DBUS_CALL_FLAGS_NONE,
+					    -1,
+					    NULL,
+					    &error);
+	g_assert_no_error(error);
+	g_variant_get(reply, "(u)", &name_reply);
+	g_assert_cmpuint(name_reply, ==, 1);
+
+	client = fwupd_client_new();
+	fwupd_client_set_main_context(client, g_main_context_default());
+	settings = g_hash_table_new(g_str_hash, g_str_equal);
+	g_hash_table_insert(settings, (gpointer) "TestSetting", (gpointer) "Enabled");
+	g_assert_false(fwupd_client_modify_bios_setting(client, settings, NULL, &error));
+	g_assert_error(error, FWUPD_ERROR, GPOINTER_TO_INT(user_data));
+	g_assert_cmpstr(error->message, ==, "Could not set BIOS settings: access denied");
+	g_assert_true(g_dbus_connection_unregister_object(connection, registration));
+}
+
 static gboolean
 fwupd_has_system_bus(void)
 {
@@ -550,12 +649,19 @@ main(int argc, char **argv)
 				fwupd_client_api_undefined_getter);
 		g_test_add_func("/fwupd/client/api/ro_props", fwupd_client_api_ro_props);
 	}
-	if (fwupd_has_system_bus()) {
+	/* GLib may reuse this connection in the subprocess, which needs its private bus */
+	if (!g_test_subprocess() && fwupd_has_system_bus()) {
 		g_test_add_func("/fwupd/client/remotes", fwupd_client_remotes_func);
 		g_test_add_func("/fwupd/client/devices", fwupd_client_devices_func);
 	}
 	g_test_add_func("/fwupd/client/download", fwupd_client_download_func);
 	g_test_add_func("/fwupd/client/connect/func", fwupd_client_connect_func);
+	g_test_add_data_func("/fwupd/client/first-dbus-error/auth-failed",
+			     GINT_TO_POINTER(FWUPD_ERROR_AUTH_FAILED),
+			     fwupd_client_first_dbus_error_func);
+	g_test_add_data_func("/fwupd/client/first-dbus-error/permission-denied",
+			     GINT_TO_POINTER(FWUPD_ERROR_PERMISSION_DENIED),
+			     fwupd_client_first_dbus_error_func);
 	g_test_add_func("/fwupd/client/sync/impl", fwupd_client_sync_impl_func);
 	return g_test_run();
 }

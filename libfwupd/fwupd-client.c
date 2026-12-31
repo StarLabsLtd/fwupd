@@ -8693,6 +8693,9 @@ fwupd_client_class_init(FwupdClientClass *klass)
 	object_class->get_property = fwupd_client_get_property;
 	object_class->set_property = fwupd_client_set_property;
 
+	/* ensure D-Bus errors are registered */
+	(void)fwupd_error_quark();
+
 	/**
 	 * FwupdClient::changed:
 	 * @self: the #FwupdClient instance that emitted the signal

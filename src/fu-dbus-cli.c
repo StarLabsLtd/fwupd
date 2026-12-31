@@ -83,9 +83,6 @@ main(int argc, char *argv[])
 	textdomain(GETTEXT_PACKAGE);
 	g_set_prgname(fu_cli_get_prgname(argv[0]));
 
-	/* ensure D-Bus errors are registered */
-	(void)fwupd_error_quark();
-
 	/* add commands */
 	fu_cli_cmd_array_add_common(FU_CLI(self));
 
