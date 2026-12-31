@@ -143,14 +143,15 @@ fwupd_error_from_string(const gchar *error)
 GQuark
 fwupd_error_quark(void)
 {
-	static GQuark quark = 0;
-	if (!quark) {
-		quark = g_quark_from_static_string("FwupdError");
+	static gsize quark = 0;
+	if (g_once_init_enter(&quark)) {
+		GQuark quark_new = g_quark_from_static_string("FwupdError");
 		for (gint i = 0; i < FWUPD_ERROR_LAST; i++) {
-			g_dbus_error_register_error(quark, i, fwupd_error_to_string(i));
+			g_dbus_error_register_error(quark_new, i, fwupd_error_to_string(i));
 		}
+		g_once_init_leave(&quark, quark_new);
 	}
-	return quark;
+	return (GQuark)quark;
 }
 
 /**
