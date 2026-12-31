@@ -1207,6 +1207,8 @@ fu_engine_modify_single_bios_setting(FuEngine *self,
 				     GError **error)
 {
 	FuBiosSetting *attr = fu_context_get_bios_setting(self->ctx, key);
+	g_autoptr(GError) error_local = NULL;
+
 	if (attr == NULL) {
 		g_set_error_literal(error,
 				    FWUPD_ERROR,
@@ -1214,8 +1216,14 @@ fu_engine_modify_single_bios_setting(FuEngine *self,
 				    "attribute not found");
 		return FALSE;
 	}
-	if (!fu_bios_setting_write_value(attr, value, error))
+	if (!fu_bios_setting_write_value(attr, value, &error_local)) {
+		/* already has the policy value, but still has to be locked */
+		if (force_ro &&
+		    g_error_matches(error_local, FWUPD_ERROR, FWUPD_ERROR_NOTHING_TO_DO))
+			fu_bios_setting_set_read_only(attr, TRUE);
+		g_propagate_error(error, g_steal_pointer(&error_local));
 		return FALSE;
+	}
 	if (force_ro)
 		fu_bios_setting_set_read_only(attr, TRUE);
 	return TRUE;
