@@ -6389,8 +6389,8 @@ fu_cli_bios_settings_parse_json(const gchar *json, GError **error)
 
 	/* set appropriate limits */
 	fwupd_json_parser_set_max_depth(json_parser, 50);
-	fwupd_json_parser_set_max_items(json_parser, 1000);
-	fwupd_json_parser_set_max_quoted(json_parser, 1000);
+	fwupd_json_parser_set_max_items(json_parser, 10000);
+	fwupd_json_parser_set_max_quoted(json_parser, 100000);
 	json_node =
 	    fwupd_json_parser_load_from_data(json_parser, json, FWUPD_JSON_LOAD_FLAG_NONE, error);
 	if (json_node == NULL) {

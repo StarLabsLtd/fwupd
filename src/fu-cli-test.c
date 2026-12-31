@@ -195,6 +195,61 @@ fu_cli_filtered_parent_func(void)
 	g_assert_cmpint(fu_cli_main(cli, g_strv_length(argv), argv), ==, EXIT_SUCCESS);
 }
 
+static gboolean
+fu_cli_client_modify_bios_setting_cb(FwupdClient *client,
+				     GHashTable *settings,
+				     gpointer user_data,
+				     GCancellable *cancellable,
+				     GError **error)
+{
+	g_assert_cmpint(g_hash_table_size(settings), ==, 10000);
+	g_assert_cmpstr(g_hash_table_lookup(settings, "0"), ==, (const gchar *)user_data);
+	return TRUE;
+}
+
+static void
+fu_cli_set_bios_setting_func(void)
+{
+	const FwupdClientSyncImpl impl = {
+	    .connect = fu_cli_client_connect_cb,
+	    .modify_bios_setting = fu_cli_client_modify_bios_setting_cb,
+	    .set_feature_flags = fu_cli_client_set_feature_flags_cb,
+	};
+	gboolean ret;
+	g_autofree gchar *fn = NULL;
+	g_autofree gchar *value = g_strnfill(100000, 'x');
+	g_autoptr(FuCli) cli = g_object_new(FU_TYPE_CLI, NULL);
+	g_autoptr(FuTemporaryDirectory) tmpdir = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GString) json = g_string_new("{\"BiosSettings\":[");
+	const gchar *argv[] = {"fwupdmgr", "set-bios-setting", NULL, NULL};
+
+	/* as many settings, and as long a value, as can be loaded */
+	for (guint i = 0; i < 10000; i++) {
+		g_string_append_printf(
+		    json,
+		    "%s{\"BiosSettingId\":\"%u\",\"BiosSettingCurrentValue\":\"%s\"}",
+		    i > 0 ? "," : "",
+		    i,
+		    i == 0 ? value : "x");
+	}
+	g_string_append(json, "]}");
+
+	tmpdir = fu_temporary_directory_new("bios-settings", &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(tmpdir);
+	fn = fu_temporary_directory_build(tmpdir, "settings.json", NULL);
+	ret = g_file_set_contents(fn, json->str, json->len, &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+
+	argv[2] = fn;
+	fwupd_client_set_sync_impl(fu_cli_get_client(cli), &impl, value, NULL);
+	fu_cli_cmd_array_add_common(cli);
+	fu_cli_add_arg_flag(cli, FU_CLI_ARG_FLAG_AS_JSON);
+	g_assert_cmpint(fu_cli_main(cli, G_N_ELEMENTS(argv) - 1, (gchar **)argv), ==, EXIT_SUCCESS);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -202,5 +257,6 @@ main(int argc, char **argv)
 	g_test_add_func("/fwupd/cli", fu_cli_func);
 	g_test_add_func("/fwupd/cli/interesting-device", fu_cli_interesting_device_func);
 	g_test_add_func("/fwupd/cli/filtered-parent", fu_cli_filtered_parent_func);
+	g_test_add_func("/fwupd/cli/set-bios-setting", fu_cli_set_bios_setting_func);
 	return g_test_run();
 }
