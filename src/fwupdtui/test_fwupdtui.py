@@ -11,7 +11,10 @@ import asyncio
 import pytest
 from textual.widgets import Button, ContentSwitcher, Input, Select, Static, Tree
 
-from fwupdtui import BiosSetting, Fwupd, FwupdTui, SettingEditor
+from fwupdtui import BiosSetting, Fwupd, FwupdTui, GLib, SettingEditor
+
+# some supported version of Textual reads each of these as markup
+MARKUP = r"[Fn] \[Fn] :key: [0, 100)"
 
 
 def make_setting(**kwargs) -> BiosSetting:
@@ -30,6 +33,13 @@ def make_setting(**kwargs) -> BiosSetting:
     }
     values.update(kwargs)
     return BiosSetting(**values)
+
+
+def get_text(widget: Static) -> str:
+    """Return the text shown by a widget."""
+    content = widget.render()
+    # Textual 0.86.0 to 1.0.0 wrap it in a RichVisual
+    return getattr(content, "_renderable", content).plain
 
 
 class FakeFwupdObject:
@@ -284,7 +294,7 @@ class TestFwupdTui:
                 await pilot.pause()
                 app.show_view("bios-view")
                 app.show_details(setting.key)
-                details = app.query_one("#details", Static).render().plain
+                details = get_text(app.query_one("#details", Static))
                 assert "write-only" in details
                 assert "Current value" not in details
                 assert not app.query_one("#edit", Button).disabled
@@ -361,7 +371,7 @@ class TestFwupdTui:
                 assert tree.root.children[0].label.plain == "System Firmware  0.5"
                 assert len(tree.root.children[0].children) == 1
                 app.show_device(device_id)
-                assert "ACME" in app.query_one("#device-details", Static).render().plain
+                assert "ACME" in get_text(app.query_one("#device-details", Static))
                 update = app.query_one("#release-install", Button)
                 assert update.label.plain == "Update"
                 assert not update.disabled
@@ -416,8 +426,145 @@ class TestFwupdTui:
                     .children[0]
                     .label.plain.endswith("Test Protection: Enabled")
                 )
-                assert (
-                    "HSI:1" in app.query_one("#security-summary", Static).render().plain
-                )
+                assert "HSI:1" in get_text(app.query_one("#security-summary", Static))
+
+        asyncio.run(run_test())
+
+    def test_bios_setting_markup(self) -> None:
+        setting = make_setting(
+            name=MARKUP,
+            parent=MARKUP,
+            description=MARKUP,
+            current_value=MARKUP,
+            possible_values=[MARKUP],
+        )
+        app = FwupdTui([setting])
+
+        async def run_test() -> None:
+            async with app.run_test(size=(100, 30)) as pilot:
+                app.show_view("bios-view")
+                app.pending[setting.key] = MARKUP
+                app.show_details(setting.key)
+                details = get_text(app.query_one("#details", Static))
+                assert details.count(MARKUP) == 6
+                app.action_edit()
+                await pilot.pause()
+                for selector in (".editor-title", "#label"):
+                    assert get_text(app.screen.query_one(selector, Static)) == MARKUP
+
+        asyncio.run(run_test())
+
+    def test_device_markup(self) -> None:
+        device_id = "0" * 40
+        device = FakeFwupdObject(
+            id=device_id,
+            name=MARKUP,
+            vendor=MARKUP,
+            issues=[MARKUP],
+            install_duration=0,
+            flashes_left=0,
+        )
+        release = FakeFwupdObject(
+            name=MARKUP,
+            version=MARKUP,
+            summary=MARKUP,
+            issues=[MARKUP],
+            size=0,
+            install_duration=0,
+        )
+
+        class Client:
+            def get_devices(self):
+                return [device]
+
+            def get_releases(self, device_id):
+                return [release]
+
+            def get_remotes(self):
+                return []
+
+        app = FwupdTui(client=Client())
+
+        async def run_test() -> None:
+            async with app.run_test(size=(100, 30)) as pilot:
+                app.show_view("devices-view")
+                details = app.query_one("#device-details", Static)
+                app.show_device(device_id)
+                assert get_text(details).count(MARKUP) == 3
+                app.show_release(f"{device_id}:0")
+                assert get_text(details).count(MARKUP) == 4
+                app.confirm_release_install()
+                await pilot.pause()
+                message = app.screen.query(Static).last()
+                assert get_text(message).count(MARKUP) == 2
+
+        asyncio.run(run_test())
+
+    def test_security_markup(self) -> None:
+        attr = FakeFwupdObject(
+            name=MARKUP,
+            description=MARKUP,
+            plugin=MARKUP,
+            level=Fwupd.SecurityAttrLevel.CRITICAL,
+        )
+        event = FakeFwupdObject(name=MARKUP)
+        device = FakeFwupdObject(name=MARKUP, issues=[MARKUP])
+
+        class Client:
+            def get_host_security_attrs(self):
+                return [attr]
+
+            def get_host_security_events(self, limit):
+                return [event]
+
+            def get_host_security_id(self):
+                return MARKUP
+
+            def get_devices(self):
+                return [device]
+
+        app = FwupdTui(client=Client())
+
+        async def run_test() -> None:
+            async with app.run_test(size=(120, 40)):
+                app.show_view("security-view")
+                app.show_security_attr("security:0")
+                for selector, count in (
+                    ("#security-summary", 1),
+                    ("#security-details", 3),
+                    ("#security-events", 3),
+                ):
+                    text = get_text(app.query_one(selector, Static))
+                    assert text.count(MARKUP) == count
+
+        asyncio.run(run_test())
+
+    def test_error_markup(self) -> None:
+        def fail(*args):
+            raise GLib.Error(MARKUP)
+
+        class Client:
+            def __getattr__(self, name):
+                return fail
+
+        app = FwupdTui(client=Client())
+        app.pending["key"] = "value"
+
+        async def run_test() -> None:
+            async with app.run_test(size=(100, 30)):
+                app.show_view("bios-view")
+                for selector, action in (
+                    ("#status", app.load_bios_settings),
+                    ("#status", app.action_apply),
+                    ("#device-status", app.load_devices),
+                    ("#device-status", app.refresh_metadata),
+                    ("#device-status", lambda: app.install_local_file("")),
+                    ("#security-status", app.load_security),
+                ):
+                    status = app.query_one(selector, Static)
+                    status.update("")
+                    action()
+                    await app.workers.wait_for_complete()
+                    assert MARKUP in get_text(status)
 
         asyncio.run(run_test())
