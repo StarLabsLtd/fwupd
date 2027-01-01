@@ -1217,6 +1217,19 @@ fu_mtd_device_fmap_prepare_firmware(FuMtdDevice *self,
 				    fu_firmware_get_size(img_firmware));
 			return NULL;
 		}
+
+		/* only whole blocks can be erased, so do not share one with another region */
+		if (priv->erasesize > 0 &&
+		    (fu_firmware_get_addr(img_device) % priv->erasesize != 0 ||
+		     fu_firmware_get_size(img_device) % priv->erasesize != 0)) {
+			g_set_error(error,
+				    FWUPD_ERROR,
+				    FWUPD_ERROR_NOT_SUPPORTED,
+				    "FMAP region %s is not aligned to the erase size 0x%x",
+				    fmap_region,
+				    (guint)priv->erasesize);
+			return NULL;
+		}
 	}
 
 	/* the whole file is written, and not just the part from the FMAP onwards */
