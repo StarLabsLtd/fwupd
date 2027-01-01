@@ -509,11 +509,15 @@ fu_firmware_dfuse_func(void)
 static void
 fu_firmware_fmap_func(void)
 {
+	gboolean ret;
 	g_autofree gchar *filename = NULL;
 	g_autofree gchar *csum = NULL;
 	g_autofree gchar *img_str = NULL;
 	g_autoptr(FuFirmware) firmware = NULL;
+	g_autoptr(FuFirmware) firmware2 = fu_fmap_firmware_new();
 	g_autoptr(FuFirmware) img = NULL;
+	g_autoptr(GBytes) blob = NULL;
+	g_autoptr(GBytes) blob_str = g_bytes_new_static("__FMAP__", 9);
 	g_autoptr(GBytes) img_blob = NULL;
 	g_autoptr(GBytes) roundtrip = NULL;
 	g_autoptr(GError) error = NULL;
@@ -554,6 +558,17 @@ fu_firmware_fmap_func(void)
 	g_assert_cmpstr(csum,
 			==,
 			"229fcd952264f42ae4853eda7e716cc5c1ae18e7f804a6ba39ab1dfde5737d7e");
+
+	/* the signature can also be a string in the code before the map */
+	fu_firmware_set_bytes(firmware, roundtrip);
+	fu_firmware_add_patch(firmware, 0x0, blob_str);
+	blob = fu_firmware_get_bytes_with_patches(firmware, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(blob);
+	ret = fu_firmware_parse_bytes(firmware2, blob, 0x0, FU_FIRMWARE_PARSE_FLAG_NONE, &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+	g_assert_cmpint(fu_firmware_get_offset(firmware2), ==, 0x10);
 }
 
 static void

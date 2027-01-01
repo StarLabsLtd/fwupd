@@ -298,10 +298,10 @@ fu_fmap_firmware_write(FuFirmware *firmware, GError **error)
 static void
 fu_fmap_firmware_add_magic(FuFirmware *firmware)
 {
-	fu_firmware_add_magic(firmware,
-			      (const guint8 *)FU_STRUCT_FMAP_DEFAULT_SIGNATURE,
-			      FU_STRUCT_FMAP_SIZE_SIGNATURE,
-			      0x0);
+	g_autoptr(FuStructFmap) st = fu_struct_fmap_new();
+
+	/* the signature can also be a string in the code, so include ver_major */
+	fu_firmware_add_magic(firmware, st->buf->data, FU_STRUCT_FMAP_OFFSET_VER_MINOR, 0x0);
 }
 
 static void
