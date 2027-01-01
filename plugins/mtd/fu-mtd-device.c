@@ -88,6 +88,8 @@ fu_mtd_device_read_stream(FuMtdDevice *self, FuProgress *progress, GError **erro
 		event = fu_device_load_event(FU_DEVICE(self), event_id, error);
 		if (event == NULL)
 			return NULL;
+		if (!fu_device_event_check_error(event, error))
+			return NULL;
 		blob = fu_device_event_get_bytes(event, "Data", error);
 		if (blob == NULL)
 			return NULL;
@@ -113,17 +115,21 @@ fu_mtd_device_read_stream(FuMtdDevice *self, FuProgress *progress, GError **erro
 		return NULL;
 	}
 
-	/* save response */
+	/* save response, but do not fail as the caller might only need a part that can be read */
 	if (event != NULL) {
 		g_autoptr(GBytes) blob = NULL;
+		g_autoptr(GError) error_local = NULL;
 		blob = fu_input_stream_read_bytes(FWUPD_INPUT_STREAM(stream),
 						  0x0,
 						  G_MAXSIZE,
 						  progress,
-						  error);
-		if (blob == NULL)
-			return NULL;
-		fu_device_event_set_bytes(event, "Data", blob);
+						  &error_local);
+		if (blob != NULL) {
+			fu_device_event_set_bytes(event, "Data", blob);
+		} else {
+			g_debug("failed to save MTD contents: %s", error_local->message);
+			fu_device_event_set_error(event, error_local);
+		}
 	}
 
 	/* success */
