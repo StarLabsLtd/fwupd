@@ -81,6 +81,9 @@ An offset where the `__FMAP__` header can be found, for example `0x1090000`.
 This can be used to avoid loading and searching the entire SPI rom for a FMAP image.
 If this option is set then the device `FirmwareGType` is automatically set to `FuFmapFirmware`.
 
+For any device using `FuFmapFirmware`, if the map has a `WP_RO` region then
+`org.fwupd.hsi.Mtd.Locked` only checks this region.
+
 To test actual firmware blobs with mtram, use `sudo modprobe mtdram total_size=32768`
 
 Since: 2.0.17

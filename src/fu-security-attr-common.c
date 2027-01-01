@@ -517,8 +517,8 @@ fu_security_attr_get_description_translated(FuSecurityAttr *attr)
 	}
 	if (g_strcmp0(appstream_id, FWUPD_SECURITY_ATTR_ID_MTD_LOCKED) == 0) {
 		/* TRANSLATORS: longer description */
-		return _("Locked MTD prevents device firmware from being changed after the "
-			 "device has started.");
+		return _("Locked MTD shows if the device firmware, or just its read-only part, was "
+			 "locked against changes when it was checked.");
 	}
 	if (g_strcmp0(appstream_id, FWUPD_SECURITY_ATTR_ID_HW_DISK_ENCRYPTION) == 0) {
 		/* TRANSLATORS: longer description */

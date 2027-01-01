@@ -432,6 +432,7 @@ static gboolean
 fu_mtd_device_get_locked(FuMtdDevice *self, gboolean *locked, GError **error)
 {
 #ifdef HAVE_MTD_USER_H
+	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
 	gint rc = 0;
 	guint64 firmware_size_max = fu_device_get_firmware_size_max(FU_DEVICE(self));
 	struct erase_info_user erase = {0x0};
@@ -456,6 +457,17 @@ fu_mtd_device_get_locked(FuMtdDevice *self, gboolean *locked, GError **error)
 
 	erase.start = 0x0;
 	erase.length = firmware_size_max;
+
+	/* only check the read-only part as the rest might have to stay writable for updates */
+	if (priv->fmap_firmware != NULL) {
+		g_autoptr(FuFirmware) img =
+		    fu_firmware_get_image_by_id(priv->fmap_firmware, "WP_RO", NULL);
+		if (img != NULL) {
+			erase.start = fu_firmware_get_addr(img);
+			erase.length = fu_firmware_get_size(img);
+		}
+	}
+
 	ioctl = fu_udev_device_ioctl_new(FU_UDEV_DEVICE(self));
 	if (!fu_ioctl_execute(ioctl,
 			      MEMISLOCKED,
@@ -466,6 +478,16 @@ fu_mtd_device_get_locked(FuMtdDevice *self, gboolean *locked, GError **error)
 			      FU_IOCTL_FLAG_NONE,
 			      error)) {
 		g_prefix_error_literal(error, "failed to get MTD lock status: ");
+		return FALSE;
+	}
+
+	/* the read-only part might be locked, but we do not know where it is */
+	if (rc == 0 && priv->fmap_firmware == NULL &&
+	    fu_device_get_firmware_gtype(FU_DEVICE(self)) == FU_TYPE_FMAP_FIRMWARE) {
+		g_set_error_literal(error,
+				    FWUPD_ERROR,
+				    FWUPD_ERROR_NOT_SUPPORTED,
+				    "no FMAP to find the read-only part");
 		return FALSE;
 	}
 

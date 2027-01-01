@@ -73,15 +73,18 @@ fu_test_mtd_find_mtdram(FuContext *ctx, GError **error)
 
 #ifdef HAVE_MTD_USER_H
 static void
-fu_test_mtd_device_add_memislocked_event(FuMtdDevice *device, gboolean locked)
+fu_test_mtd_device_add_memislocked_event(FuMtdDevice *device,
+					 guint32 start,
+					 guint32 length,
+					 gboolean locked)
 {
 	struct erase_info_user erase = {0x0};
 	g_autofree gchar *data = NULL;
 	g_autofree gchar *event_id = NULL;
 	g_autoptr(FuDeviceEvent) event = NULL;
 
-	erase.start = 0x0;
-	erase.length = FU_TEST_MTD_DEVICE_SIZE;
+	erase.start = start;
+	erase.length = length;
 	data = fu_base64_encode((const guint8 *)&erase, sizeof(erase));
 	event_id = g_strdup_printf("Ioctl:Request=0x%04x,Data=%s,Length=0x%x",
 				   (guint)MEMISLOCKED,
@@ -90,6 +93,28 @@ fu_test_mtd_device_add_memislocked_event(FuMtdDevice *device, gboolean locked)
 	event = fu_device_event_new(event_id);
 	fu_device_event_set_data(event, "DataOut", (const guint8 *)&erase, sizeof(erase));
 	fu_device_event_set_i64(event, "Rc", locked ? 1 : 0);
+	fu_device_add_event(FU_DEVICE(device), event);
+}
+
+static void
+fu_test_mtd_device_add_fmap_event(FuMtdDevice *device, const gchar *area_name)
+{
+	g_autofree gchar *json = NULL;
+	g_autoptr(FuDeviceEvent) event = fu_device_event_new("MtdReadFirmware");
+	g_autoptr(FuFirmware) firmware = NULL;
+	g_autoptr(GBytes) blob = NULL;
+	g_autoptr(GError) error = NULL;
+
+	json = g_strdup_printf("{\"gtype\": \"FuFmapFirmware\", \"signature_offset\": \"0x10000\","
+			       " \"firmware\": [{\"id\": \"%s\", \"data\": \"aGVsbG8=\"}]}",
+			       area_name);
+	firmware = fu_firmware_new_from_json(json, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(firmware);
+	blob = fu_firmware_write(firmware, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(blob);
+	fu_device_event_set_bytes(event, "Data", blob);
 	fu_device_add_event(FU_DEVICE(device), event);
 }
 
@@ -134,8 +159,12 @@ fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboo
 	g_assert_true(ret);
 
 	fu_device_add_flag(device, FWUPD_DEVICE_FLAG_EMULATED);
-	if (add_event)
-		fu_test_mtd_device_add_memislocked_event(FU_MTD_DEVICE(device), locked);
+	if (add_event) {
+		fu_test_mtd_device_add_memislocked_event(FU_MTD_DEVICE(device),
+							 0x0,
+							 FU_TEST_MTD_DEVICE_SIZE,
+							 locked);
+	}
 	return FU_MTD_DEVICE(g_steal_pointer(&device));
 }
 #endif
@@ -364,6 +393,58 @@ fu_test_mtd_device_security_attrs_unlocked_func(gconstpointer user_data)
 			==,
 			FWUPD_SECURITY_ATTR_RESULT_NOT_LOCKED);
 	g_assert_true(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_ACTION_CONTACT_OEM));
+#endif
+}
+
+static void
+fu_test_mtd_device_security_attrs_fmap_func(gconstpointer user_data)
+{
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
+	FuTest *self = (FuTest *)user_data;
+	const struct {
+		const gchar *area_name; /* or NULL if the FMAP cannot be loaded */
+		gboolean chip_locked;
+		gboolean area_locked;
+		FwupdSecurityAttrResult result;
+	} items[] = {
+	    {NULL, FALSE, TRUE, FWUPD_SECURITY_ATTR_RESULT_NOT_SUPPORTED},
+	    {NULL, TRUE, TRUE, FWUPD_SECURITY_ATTR_RESULT_LOCKED},
+	    {"COREBOOT", FALSE, TRUE, FWUPD_SECURITY_ATTR_RESULT_NOT_LOCKED},
+	    {"WP_RO", FALSE, FALSE, FWUPD_SECURITY_ATTR_RESULT_NOT_LOCKED},
+	    {"WP_RO", FALSE, TRUE, FWUPD_SECURITY_ATTR_RESULT_LOCKED},
+	    {NULL, FALSE, TRUE, FWUPD_SECURITY_ATTR_RESULT_LOCKED},
+	};
+	g_autoptr(FuMtdDevice) device = NULL;
+
+	device = fu_test_mtd_device_new_for_security_attrs(self, FALSE, FALSE);
+	fu_device_set_firmware_gtype(FU_DEVICE(device), FU_TYPE_FMAP_FIRMWARE);
+	for (guint i = 0; i < G_N_ELEMENTS(items); i++) {
+		g_autoptr(FuSecurityAttr) attr = NULL;
+		g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
+
+		/* set up the same device again, which keeps the last FMAP if there is no new one */
+		fu_device_clear_events(FU_DEVICE(device));
+		fu_device_remove_private_flag(FU_DEVICE(device), FU_DEVICE_PRIVATE_FLAG_DONE_SETUP);
+		if (items[i].area_name != NULL)
+			fu_test_mtd_device_add_fmap_event(device, items[i].area_name);
+		fu_test_mtd_device_add_memislocked_event(device,
+							 0x0,
+							 FU_TEST_MTD_DEVICE_SIZE,
+							 items[i].chip_locked);
+		/* the area is stored after the FMAP */
+		fu_test_mtd_device_add_memislocked_event(device,
+							 0x10062,
+							 0x5,
+							 items[i].area_locked);
+		fu_device_add_security_attrs(FU_DEVICE(device), attrs);
+		attr = fu_security_attrs_get_by_appstream_id(attrs,
+							     FWUPD_SECURITY_ATTR_ID_MTD_LOCKED,
+							     NULL);
+		g_assert_nonnull(attr);
+		g_assert_cmpint(fu_security_attr_get_result(attr), ==, items[i].result);
+	}
 #endif
 }
 
@@ -759,6 +840,9 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/device/security-attrs/unlocked",
 			     self,
 			     fu_test_mtd_device_security_attrs_unlocked_func);
+	g_test_add_data_func("/mtd/device/security-attrs/fmap",
+			     self,
+			     fu_test_mtd_device_security_attrs_fmap_func);
 	g_test_add_data_func("/mtd/device/security-attrs/missing",
 			     self,
 			     fu_test_mtd_device_security_attrs_missing_func);

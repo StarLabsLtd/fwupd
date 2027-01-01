@@ -3,17 +3,19 @@
   "name": "Locked MTD",
   "description": [
     "Memory Technology Devices can expose firmware data that must not be writable after startup.",
-    "fwupd can check this using MTD MEMISLOCKED when the firmware flash is exposed as NOR."
+    "fwupd can check this using MTD MEMISLOCKED when the firmware flash is exposed as NOR.",
+    "If the device has a known coreboot flash map with a `WP_RO` region then only this region is checked, as the rest might have to stay writable for firmware updates.",
+    "The result only shows if the flash is locked at the time of the check, and not if software could unlock it again. Intel protected ranges are not covered."
   ],
   "failure-impact": [
     "Unlocked MTD devices may allow an attacker to modify firmware code or data."
   ],
   "failure-results": {
-    "not-locked": "MTD device is unlocked",
+    "not-locked": "the checked part of the MTD device is not locked",
     "not-supported": "MTD lock status could not be checked"
   },
   "success-results": {
-    "locked": "MTD device is locked"
+    "locked": "the checked part of the MTD device is locked"
   },
   "hsi-level": 2,
   "resolution": "Contact your OEM, who may be able to issue a firmware update.",
