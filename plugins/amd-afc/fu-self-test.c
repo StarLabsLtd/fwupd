@@ -130,7 +130,7 @@ fu_amd_afc_parse_func(void)
 	ret = fu_amd_afc_state_parse_table(state, table, &error);
 	g_assert_no_error(error);
 	g_assert_true(ret);
-	g_assert_cmpuint(fu_amd_afc_state_get_setting_count(state), ==, 2);
+	g_assert_cmpuint(fu_amd_afc_state_get_setting_count(state), ==, 5);
 	ret = fu_amd_afc_state_add_bios_settings(state, &error);
 	g_assert_no_error(error);
 	g_assert_true(ret);
@@ -142,6 +142,9 @@ fu_amd_afc_parse_func(void)
 			"Setup/Main");
 	g_assert_cmpint(fu_bios_setting_get_kind(setting), ==, FWUPD_BIOS_SETTING_KIND_ENUMERATION);
 	g_assert_null(fu_bios_setting_get_description(setting));
+	g_assert_cmpstr(fwupd_bios_setting_get_help_text(FWUPD_BIOS_SETTING(setting)),
+			==,
+			"Turns the feature on or off.\n\nOff by default.");
 	g_assert_cmpstr(fu_bios_setting_get_current_value(setting), ==, "Disabled");
 	g_assert_true(
 	    fwupd_bios_setting_has_possible_value(FWUPD_BIOS_SETTING(setting), "Enabled"));
@@ -150,6 +153,14 @@ fu_amd_afc_parse_func(void)
 	g_assert_nonnull(setting);
 	g_assert_cmpstr(fu_bios_setting_get_name(setting), ==, "Sibling");
 	g_assert_cmpstr(fwupd_bios_setting_get_parent(FWUPD_BIOS_SETTING(setting)), ==, "Setup");
+
+	/* help text that is missing, blank or the same as the name is ignored */
+	for (guint i = 0x21; i <= 0x24; i++) {
+		g_autofree gchar *id = g_strdup_printf("com.amd-afc.Setup.Sibling.%04x", i);
+		setting = fu_context_get_bios_setting(ctx, id);
+		g_assert_nonnull(setting);
+		g_assert_null(fwupd_bios_setting_get_help_text(FWUPD_BIOS_SETTING(setting)));
+	}
 
 	g_assert_nonnull(fu_context_get_bios_setting(ctx, "com.amd-afc.Setup.Main.Feature.0020"));
 }
@@ -200,7 +211,7 @@ fu_amd_afc_write_func(void)
 	g_autoptr(FuStructAmdAfcConfigHeader) st_hdr = NULL;
 	g_autoptr(GPtrArray) entries = NULL;
 	const gchar *feature_path[] = {" Setup ", " Main ", "  Feature  "};
-	const gchar *sibling_path[] = {" Setup ", "   ", "Sibling"};
+	const gchar *sibling_path[] = {" Setup ", "   ", "  Sibling  "};
 	FuBiosSetting *setting;
 
 	table = fu_firmware_write(FU_FIRMWARE(state1), &error);

@@ -10,4 +10,5 @@ writes requested changes to the `AmdFwConfig` EFI variable for firmware to
 apply on the next boot.
 
 Settings expose their HII form path as the BIOS setting parent so interactive
-clients can group related settings.
+clients can group related settings. The HII help string of a setting, if it has
+one, is exposed as the BIOS setting help text.

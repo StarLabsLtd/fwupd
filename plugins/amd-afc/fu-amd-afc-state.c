@@ -286,6 +286,35 @@ fu_amd_afc_state_current_value(FuAmdAfcState *self,
 	return FALSE;
 }
 
+static void
+fu_amd_afc_state_ensure_help_text(FuAmdAfcState *self, FuAmdAfcSetting *setting, guint16 string_id)
+{
+	const gchar *tmp;
+	g_autofree gchar *display_name = NULL;
+	g_autoptr(GError) error_local = NULL;
+	g_autoptr(GString) help_text = NULL;
+
+	/* optional */
+	if (string_id == 0)
+		return;
+	display_name = fu_strstrip(setting->display_name);
+
+	/* only shown to the user, so unlike the other strings a missing one is not fatal */
+	tmp = fu_amd_afc_state_strings_get_string(self, string_id, &error_local);
+	if (tmp == NULL) {
+		g_debug("no help text for %s: %s", display_name, error_local->message);
+		return;
+	}
+	help_text = g_string_new(tmp);
+	fu_string_strip(help_text);
+	if (help_text->len == 0 || g_strcmp0(help_text->str, display_name) == 0)
+		return;
+
+	/* EDK2 ends lines with CRLF */
+	g_string_replace(help_text, "\r\n", "\n", 0);
+	setting->help_text = g_string_free_and_steal(g_steal_pointer(&help_text));
+}
+
 static gboolean
 fu_amd_afc_state_new_setting(FuAmdAfcState *self,
 			     guint form_idx,
@@ -333,6 +362,9 @@ fu_amd_afc_state_new_setting(FuAmdAfcState *self,
 		return FALSE;
 	setting->display_name = g_strdup(display_name);
 	setting->language = g_strdup(self->language);
+	fu_amd_afc_state_ensure_help_text(self,
+					  setting,
+					  fu_struct_amd_afc_ifr_question_get_help(st_question));
 	setting->question_id = fu_struct_amd_afc_ifr_question_get_id(st_question);
 	setting->question_flags = fu_struct_amd_afc_ifr_question_get_flags(st_question);
 	if (!fu_memread_uint8_safe(g_bytes_get_data(blob, NULL),
@@ -1562,8 +1594,11 @@ fu_amd_afc_state_write(FuFirmware *firmware, GError **error)
 	    "Disabled",
 	    "Enabled",
 	    "   ",
-	    "Sibling",
+	    "  Sibling  ",
+	    " Sibling ",
+	    " Turns the feature on or off.\r\n\r\nOff by default. ",
 	};
+	const guint8 help_ignored[] = {0, 6, 8, 0xFF}; /* none, blank, same as name, not found */
 	guint8 strings_end = 0;
 	guint8 op_form_set[23] = {
 	    FU_AMD_AFC_IFR_OPCODE_FORM_SET,
@@ -1583,7 +1618,7 @@ fu_amd_afc_state_write(FuFirmware *firmware, GError **error)
 	    sizeof(op_one_of) | IFR_OP_SCOPE,
 	    3,
 	    0,
-	    0,
+	    9,
 	    0,
 	    0x20,
 	    0,
@@ -1670,10 +1705,15 @@ fu_amd_afc_state_write(FuFirmware *firmware, GError **error)
 	for (guint i = 0; i < 2; i++)
 		g_byte_array_append(forms, op_end, sizeof(op_end));
 	g_byte_array_append(forms, op_form_sibling, sizeof(op_form_sibling));
-	g_byte_array_append(forms, op_one_of_sibling, sizeof(op_one_of_sibling));
-	g_byte_array_append(forms, op_disabled, sizeof(op_disabled));
-	g_byte_array_append(forms, op_enabled, sizeof(op_enabled));
-	for (guint i = 0; i < 3; i++)
+	for (guint i = 0; i < G_N_ELEMENTS(help_ignored); i++) {
+		op_one_of_sibling[FU_STRUCT_AMD_AFC_IFR_QUESTION_OFFSET_HELP] = help_ignored[i];
+		op_one_of_sibling[FU_STRUCT_AMD_AFC_IFR_QUESTION_OFFSET_ID] = 0x21 + i;
+		g_byte_array_append(forms, op_one_of_sibling, sizeof(op_one_of_sibling));
+		g_byte_array_append(forms, op_disabled, sizeof(op_disabled));
+		g_byte_array_append(forms, op_enabled, sizeof(op_enabled));
+		g_byte_array_append(forms, op_end, sizeof(op_end));
+	}
+	for (guint i = 0; i < 2; i++)
 		g_byte_array_append(forms, op_end, sizeof(op_end));
 	fu_memwrite_uint32(forms->data + 0, (0x02U << 24) | forms->len, G_LITTLE_ENDIAN);
 
@@ -1752,6 +1792,7 @@ fu_amd_afc_state_add_bios_setting(FuAmdAfcState *self, guint setting_idx, GError
 		return TRUE;
 	fu_bios_setting_set_name(FU_BIOS_SETTING(attr), name);
 	fwupd_bios_setting_set_parent(FWUPD_BIOS_SETTING(attr), parent);
+	fwupd_bios_setting_set_help_text(FWUPD_BIOS_SETTING(attr), setting->help_text);
 	fu_bios_setting_set_id(FU_BIOS_SETTING(attr), id);
 	fwupd_bios_setting_set_read_only(
 	    FWUPD_BIOS_SETTING(attr),

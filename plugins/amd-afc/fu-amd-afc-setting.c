@@ -21,6 +21,8 @@ fu_amd_afc_setting_export(FuAmdAfcSetting *self,
 		fwupd_json_object_add_string(json_object, "display_name", self->display_name);
 	if (self->language != NULL)
 		fwupd_json_object_add_string(json_object, "language", self->language);
+	if (self->help_text != NULL)
+		fwupd_json_object_add_string(json_object, "help_text", self->help_text);
 	if (self->paths->len > 0) {
 		g_autoptr(FwupdJsonArray) json_paths = fwupd_json_array_new();
 		for (guint i = 0; i < self->paths->len; i++) {
@@ -69,6 +71,7 @@ fu_amd_afc_setting_free(FuAmdAfcSetting *self)
 		g_ptr_array_unref(self->options);
 	g_free(self->display_name);
 	g_free(self->language);
+	g_free(self->help_text);
 	g_free(self);
 }
 
