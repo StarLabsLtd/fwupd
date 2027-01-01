@@ -7,6 +7,8 @@
 """Tests for fwupdtui."""
 
 import asyncio
+import html
+import re
 
 import pytest
 from textual.widgets import Button, ContentSwitcher, Input, Select, Static, Tree
@@ -42,6 +44,12 @@ def get_text(widget: Static) -> str:
     return getattr(content, "_renderable", content).plain
 
 
+def screen_text(app: FwupdTui) -> str:
+    """Everything the terminal shows, with any gap as a single space."""
+    svg = re.sub(r"<[^>]+>", " ", app.export_screenshot())
+    return " ".join(html.unescape(svg).split())
+
+
 class FakeFwupdObject:
     """Small Python stand-in for objects returned by libfwupd introspection."""
 
@@ -65,6 +73,7 @@ class TestBiosSetting:
             id="com.example.network-boot",
             parent="Boot/Network",
             description="Choose the network boot protocol",
+            help_text="HTTP is faster than PXE",
             kind=Fwupd.BiosSettingKind.ENUMERATION,
             current_value="HTTP",
             possible_values=["HTTP", "PXE"],
@@ -77,6 +86,7 @@ class TestBiosSetting:
         setting = BiosSetting.from_fwupd(raw)
         assert setting.key == "com.example.network-boot"
         assert setting.parent == "Boot/Network"
+        assert setting.help_text == "HTTP is faster than PXE"
         assert setting.possible_values == ["HTTP", "PXE"]
 
     def test_from_fwupd_integer(self) -> None:
@@ -96,10 +106,10 @@ class TestBiosSetting:
         assert setting.lower_bound == 1
         assert setting.upper_bound == 128
 
-    def test_from_fwupd_without_parent_accessor(self) -> None:
+    def test_from_fwupd_without_new_accessors(self) -> None:
         class LegacySetting(FakeFwupdObject):
             def __getattr__(self, name):
-                if name == "get_parent":
+                if name in ("get_parent", "get_help_text"):
                     raise AttributeError(name)
                 return super().__getattr__(name)
 
@@ -121,6 +131,7 @@ class TestBiosSetting:
 
         setting = BiosSetting.from_fwupd(raw)
         assert setting.parent == ""
+        assert setting.help_text == ""
         assert not setting.write_only
 
     def test_from_fwupd_write_only(self) -> None:
@@ -302,6 +313,40 @@ class TestFwupdTui:
                 assert app.pending == {setting.key: ""}
                 app.edit_complete("65000000")
                 assert app.pending == {setting.key: "65000000"}
+
+        asyncio.run(run_test())
+
+    def test_help_text(self) -> None:
+        setting = make_setting(
+            description="Some description",
+            help_text="Some help\n" * 20 + r"The end [Fn] [0, 100) \[Fn]",
+        )
+        values = (
+            "Some description",
+            "Current value: HTTP",
+            "Pending value: PXE",
+            "• HTTP",
+            "• PXE",
+        )
+        app = FwupdTui([setting])
+
+        async def run_test() -> None:
+            async with app.run_test(size=(80, 24)) as pilot:
+                app.show_view("bios-view")
+                app.current_key = setting.key
+                app.edit_complete("PXE")
+                await pilot.pause()
+                shown = screen_text(app)
+                for value in values:
+                    assert value in shown
+                await pilot.press("tab", "end")
+                await pilot.wait_for_scheduled_animations()
+                assert r"The end [Fn] [0, 100) \[Fn]" in screen_text(app)
+                app.show_details(setting.key)
+                await pilot.pause()
+                shown = screen_text(app)
+                for value in values:
+                    assert value in shown
 
         asyncio.run(run_test())
 
