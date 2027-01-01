@@ -497,6 +497,34 @@ fu_test_mtd_device_security_attrs_missing_func(gconstpointer user_data)
 }
 
 static void
+fu_test_mtd_device_intel_spi_read_only_func(gconstpointer user_data)
+{
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
+	FuTest *self = (FuTest *)user_data;
+	const gchar *appstream_ids[] = {FWUPD_SECURITY_ATTR_ID_SPI_BIOSWE,
+					FWUPD_SECURITY_ATTR_ID_SPI_BLE,
+					FWUPD_SECURITY_ATTR_ID_SPI_SMM_BWP};
+	g_autoptr(FuMtdDevice) device = NULL;
+	g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
+
+	/* the kernel driver is read-only by default, whatever the hardware is set to */
+	device = fu_test_mtd_device_new_for_intel_spi(self, "1", "1", "1");
+	g_assert_true(
+	    fu_device_has_problem(FU_DEVICE(device), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED));
+
+	/* only the pci-bcr plugin can check these */
+	fu_device_add_security_attrs(FU_DEVICE(device), attrs);
+	for (guint i = 0; i < G_N_ELEMENTS(appstream_ids); i++) {
+		g_autoptr(FuSecurityAttr) attr =
+		    fu_security_attrs_get_by_appstream_id(attrs, appstream_ids[i], NULL);
+		g_assert_null(attr);
+	}
+#endif
+}
+
+static void
 fu_test_mtd_device_quirk_metadata_offset_func(gconstpointer user_data)
 {
 	FuTest *self = (FuTest *)user_data;
@@ -869,6 +897,9 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/device/security-attrs/missing",
 			     self,
 			     fu_test_mtd_device_security_attrs_missing_func);
+	g_test_add_data_func("/mtd/device/intel-spi/read-only",
+			     self,
+			     fu_test_mtd_device_intel_spi_read_only_func);
 	g_test_add_data_func("/mtd/device/quirk/metadata-offset",
 			     self,
 			     fu_test_mtd_device_quirk_metadata_offset_func);
