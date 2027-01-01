@@ -108,6 +108,34 @@ fu_mtd_ifd_device_region_to_name(FuIfdRegion region)
 	return NULL;
 }
 
+/* only whole blocks can be erased, so do not use one shared with another region */
+static gboolean
+fu_mtd_ifd_device_check_erasesize(FuMtdIfdDevice *self, gsize size, GError **error)
+{
+	FuDevice *proxy = fu_device_get_proxy(FU_DEVICE(self), error);
+	gsize region_size = fu_firmware_get_size(FU_FIRMWARE(self->img));
+	guint64 addr = fu_firmware_get_addr(FU_FIRMWARE(self->img));
+	guint64 erasesize;
+
+	if (proxy == NULL)
+		return FALSE;
+	erasesize = fu_mtd_device_get_erasesize(FU_MTD_DEVICE(proxy));
+	if (erasesize > 0 &&
+	    (addr % erasesize != 0 || size > region_size - region_size % erasesize)) {
+		g_set_error(error,
+			    FWUPD_ERROR,
+			    FWUPD_ERROR_NOT_SUPPORTED,
+			    "region @0x%x with size 0x%zx is not aligned to the erase size 0x%x",
+			    (guint)addr,
+			    region_size,
+			    (guint)erasesize);
+		return FALSE;
+	}
+
+	/* success */
+	return TRUE;
+}
+
 static gboolean
 fu_mtd_ifd_device_probe(FuDevice *device, GError **error)
 {
@@ -138,6 +166,12 @@ fu_mtd_ifd_device_probe(FuDevice *device, GError **error)
 			fu_device_add_flag(device, FWUPD_DEVICE_FLAG_UPDATABLE);
 			fu_device_add_flag(device, FWUPD_DEVICE_FLAG_NEEDS_REBOOT);
 			fu_device_add_protocol(device, "org.infradead.mtd");
+
+			/* not even the smallest image can be written */
+			if (!fu_mtd_ifd_device_check_erasesize(self, 1, NULL))
+				fu_device_inhibit(device,
+						  "erase-size",
+						  "Region cannot be erased on its own");
 		}
 	}
 	if (!fu_device_build_instance_id(device, error, "IFD", "REGION", NULL))
@@ -207,6 +241,8 @@ fu_mtd_ifd_device_prepare_firmware(FuDevice *device,
 			    (guint)fu_firmware_get_size(FU_FIRMWARE(self->img)));
 		return NULL;
 	}
+	if (!fu_mtd_ifd_device_check_erasesize(self, fu_firmware_get_size(img), error))
+		return NULL;
 
 	/* success */
 	return g_steal_pointer(&img);

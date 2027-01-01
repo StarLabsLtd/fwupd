@@ -1074,6 +1074,13 @@ fu_mtd_device_write_stream(FuMtdDevice *self,
 	return TRUE;
 }
 
+guint64
+fu_mtd_device_get_erasesize(FuMtdDevice *self)
+{
+	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
+	return priv->erasesize;
+}
+
 gboolean
 fu_mtd_device_write_image(FuMtdDevice *self, FuFirmware *img, FuProgress *progress, GError **error)
 {
