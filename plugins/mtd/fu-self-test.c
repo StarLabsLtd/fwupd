@@ -812,6 +812,8 @@ fu_test_mtd_device_fmap_regions_func(gconstpointer user_data)
 	    {0x10000, 0x20000, 0x10000, 0x10, 1, TRUE},
 	    {0x10000, 0x20000, 0x10000, 0x20, 2, TRUE},	 /* different uSWID */
 	    {0x10000, 0x20000, 0x20000, 0x10, 1, FALSE}, /* SBOM resized */
+	    {0x10000, 0x30000, 0x10000, 0x10, 1, FALSE}, /* SBOM moved */
+	    {0x8000, 0x20000, 0x10000, 0x10, 1, FALSE},	 /* RW moved */
 	};
 	g_autoptr(GBytes) flash = fu_test_mtd_fmap_image_new(0x10000, 0x20000, 0x10000, 0x10, 1);
 
