@@ -53,6 +53,21 @@ fu_cli_func(void)
 }
 
 static void
+fu_cli_bios_setting_func(void)
+{
+	g_autofree gchar *str = NULL;
+	g_autoptr(FwupdBiosSetting) setting = fwupd_bios_setting_new("foo", "/path/to/bar");
+
+	/* the second line must not look like another field */
+	fwupd_bios_setting_set_help_text(setting, "Limits the power.\nRange: 13-4096 W");
+	str = fu_cli_bios_setting_to_string(setting, 0);
+	g_assert_nonnull(g_strstr_len(str,
+				      -1,
+				      "  Help:                 Limits the power.\n"
+				      "                        Range: 13-4096 W\n"));
+}
+
+static void
 fu_cli_interesting_device_func(void)
 {
 	struct {
@@ -200,6 +215,7 @@ main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/fwupd/cli", fu_cli_func);
+	g_test_add_func("/fwupd/cli/bios-setting", fu_cli_bios_setting_func);
 	g_test_add_func("/fwupd/cli/interesting-device", fu_cli_interesting_device_func);
 	g_test_add_func("/fwupd/cli/filtered-parent", fu_cli_filtered_parent_func);
 	return g_test_run();

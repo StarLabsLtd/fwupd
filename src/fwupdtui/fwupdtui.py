@@ -21,7 +21,7 @@ import gi
 from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
-from textual.containers import Grid, Horizontal, Vertical
+from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import (
     Button,
@@ -69,6 +69,7 @@ class BiosSetting:
     upper_bound: int
     scalar_increment: int
     write_only: bool = False
+    help_text: str = ""
 
     @classmethod
     def from_fwupd(cls, setting) -> "BiosSetting":
@@ -88,9 +89,9 @@ class BiosSetting:
         return cls(
             key=setting.get_id() or name,
             name=name,
-            # get_parent() was added to the introspection API alongside this
-            # application.  Keep the TUI usable with an older system typelib
-            # when running it directly from a build tree.
+            # get_parent() and get_help_text() were added to the introspection
+            # API alongside this application.  Keep the TUI usable with an older
+            # system typelib when running it directly from a build tree.
             parent=(
                 (setting.get_parent() or "") if hasattr(setting, "get_parent") else ""
             ),
@@ -103,6 +104,11 @@ class BiosSetting:
             upper_bound=setting.get_upper_bound(),
             scalar_increment=max(setting.get_scalar_increment(), 1),
             write_only=write_only,
+            help_text=(
+                (setting.get_help_text() or "")
+                if hasattr(setting, "get_help_text")
+                else ""
+            ),
         )
 
     def validate(self, value: str) -> str:
@@ -632,12 +638,12 @@ class FwupdTui(App):
                         classes="browser-tree",
                     )
                 with Vertical(classes="details-pane"):
-                    yield Static(
-                        # TRANSLATORS: placeholder shown before a setting is selected
-                        _("Select a setting to view its details."),
-                        id="details",
-                        classes="details",
-                    )
+                    with VerticalScroll():
+                        yield Static(
+                            # TRANSLATORS: placeholder shown before a setting is selected
+                            _("Select a setting to view its details."),
+                            id="details",
+                        )
                     yield Static("", id="status", classes="status")
                     with Horizontal(classes="buttons"):
                         # TRANSLATORS: button to return to the home screen
@@ -932,7 +938,11 @@ class FwupdTui(App):
         if setting.read_only:
             # TRANSLATORS: dialog text shown when a setting cannot be changed
             lines.extend(("", Text(_("This setting is read-only."), "dim")))
+        if setting.help_text:
+            # last, so that a long one does not hide the values
+            lines.extend(("", setting.help_text))
         details.update(join_lines(lines))
+        details.parent.scroll_home(animate=False)
         self.set_button_available(edit, not setting.read_only)
 
     def edit_complete(self, value: str | None) -> None:

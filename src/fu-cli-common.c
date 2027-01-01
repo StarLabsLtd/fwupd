@@ -448,6 +448,17 @@ fu_cli_bios_setting_to_string(FwupdBiosSetting *setting, guint idt)
 				  _("Description"),
 				  fwupd_bios_setting_get_description(setting));
 
+	tmp = fwupd_bios_setting_get_help_text(setting);
+	if (tmp != NULL) {
+		/* TRANSLATORS: what the firmware says about a BIOS setting */
+		const gchar *title = _("Help");
+		g_auto(GStrv) lines = g_strsplit(tmp, "\n", -1);
+		for (guint i = 0; lines[i] != NULL; i++) {
+			fwupd_codec_string_append(str, idt + 1, title, lines[i]);
+			title = "";
+		}
+	}
+
 	tmp = fwupd_bios_setting_get_appstream_id(setting);
 	if (tmp != NULL) {
 		/* TRANSLATORS: vendor-neutral AppStream identifier of a BIOS setting */

@@ -137,6 +137,8 @@ fwupd_bios_settings_func(void)
 
 	fwupd_bios_setting_set_description(attr1, "Controls Secure boot");
 	g_assert_cmpstr(fwupd_bios_setting_get_description(attr1), ==, "Controls Secure boot");
+	fwupd_bios_setting_set_help_text(attr1, "Only run signed bootloaders");
+	g_assert_cmpstr(fwupd_bios_setting_get_help_text(attr1), ==, "Only run signed bootloaders");
 	fwupd_bios_setting_set_current_value(attr1, "Disabled");
 	g_assert_cmpstr(fwupd_bios_setting_get_current_value(attr1), ==, "Disabled");
 
@@ -163,6 +165,7 @@ fwupd_bios_settings_func(void)
 				    "  AppstreamId:          org.fwupd.bios.secure-boot\n"
 				    "  BiosSettingIcon:      application-certificate\n"
 				    "  Description:          Controls Secure boot\n"
+				    "  BiosSettingHelpText:  Only run signed bootloaders\n"
 				    "  Filename:             /path/to/bar\n"
 				    "  BiosSettingType:      1\n"
 				    "  BiosSettingCurrentValue: Disabled\n"
@@ -188,6 +191,7 @@ fwupd_bios_settings_func(void)
 				    "  AppstreamId:          org.fwupd.bios.secure-boot\n"
 				    "  BiosSettingIcon:      application-certificate\n"
 				    "  Description:          Controls Secure boot\n"
+				    "  BiosSettingHelpText:  Only run signed bootloaders\n"
 				    "  Filename:             /path/to/bar\n"
 				    "  BiosSettingType:      1\n"
 				    "  BiosSettingCurrentValue: Disabled\n"
@@ -209,6 +213,7 @@ fwupd_bios_settings_func(void)
 				    "  \"Name\": \"UEFISecureBoot\",\n"
 				    "  \"BiosSettingParent\": \"Security\",\n"
 				    "  \"Description\": \"Controls Secure boot\",\n"
+				    "  \"BiosSettingHelpText\": \"Only run signed bootloaders\",\n"
 				    "  \"Filename\": \"/path/to/bar\",\n"
 				    "  \"AppstreamId\": \"org.fwupd.bios.secure-boot\",\n"
 				    "  \"BiosSettingIcon\": \"application-certificate\",\n"
@@ -256,6 +261,7 @@ fwupd_bios_settings_func(void)
 				    "  AppstreamId:          org.fwupd.bios.secure-boot\n"
 				    "  BiosSettingIcon:      application-certificate\n"
 				    "  Description:          Controls Secure boot\n"
+				    "  BiosSettingHelpText:  Only run signed bootloaders\n"
 				    "  Filename:             /path/to/bar\n"
 				    "  BiosSettingType:      1\n"
 				    "  BiosSettingFilename:  current_value\n"
@@ -276,6 +282,7 @@ fwupd_bios_settings_func(void)
 				    "  \"Name\": \"UEFISecureBoot\",\n"
 				    "  \"BiosSettingParent\": \"Security\",\n"
 				    "  \"Description\": \"Controls Secure boot\",\n"
+				    "  \"BiosSettingHelpText\": \"Only run signed bootloaders\",\n"
 				    "  \"Filename\": \"/path/to/bar\",\n"
 				    "  \"AppstreamId\": \"org.fwupd.bios.secure-boot\",\n"
 				    "  \"BiosSettingIcon\": \"application-certificate\",\n"
@@ -320,6 +327,7 @@ fwupd_bios_settings_write_only_func(void)
 	fwupd_bios_setting_set_id(FWUPD_BIOS_SETTING(setting), "com.amd-wmi-aod.ppt_limit");
 	fwupd_bios_setting_set_name(FWUPD_BIOS_SETTING(setting), "ppt_limit");
 	fwupd_bios_setting_set_description(FWUPD_BIOS_SETTING(setting), "PPT limit (uW)");
+	fwupd_bios_setting_set_help_text(FWUPD_BIOS_SETTING(setting), "Limits the total power");
 	fwupd_bios_setting_set_kind(FWUPD_BIOS_SETTING(setting), FWUPD_BIOS_SETTING_KIND_INTEGER);
 	fwupd_bios_setting_set_lower_bound(FWUPD_BIOS_SETTING(setting), 15000000);
 	fwupd_bios_setting_set_upper_bound(FWUPD_BIOS_SETTING(setting), 230000000);
@@ -372,6 +380,7 @@ fwupd_bios_settings_write_only_func(void)
 				    "  Name:                 ppt_limit\n"
 				    "  BiosSettingId:        com.amd-wmi-aod.ppt_limit\n"
 				    "  Description:          PPT limit (uW)\n"
+				    "  BiosSettingHelpText:  Limits the total power\n"
 				    "  BiosSettingType:      2\n"
 				    "  BiosSettingReadOnly:  False\n"
 				    "  Flags:                writable\n"

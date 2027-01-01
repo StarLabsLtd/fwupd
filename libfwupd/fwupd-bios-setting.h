@@ -81,6 +81,8 @@ fwupd_bios_setting_set_path(FwupdBiosSetting *self, const gchar *path) G_GNUC_NO
 void
 fwupd_bios_setting_set_description(FwupdBiosSetting *self, const gchar *description)
     G_GNUC_NON_NULL(1);
+void
+fwupd_bios_setting_set_help_text(FwupdBiosSetting *self, const gchar *help_text) G_GNUC_NON_NULL(1);
 
 FwupdBiosSettingKind
 fwupd_bios_setting_get_kind(FwupdBiosSetting *self) G_GNUC_NON_NULL(1) G_GNUC_PURE;
@@ -92,6 +94,8 @@ const gchar *
 fwupd_bios_setting_get_path(FwupdBiosSetting *self) G_GNUC_NON_NULL(1) G_GNUC_PURE;
 const gchar *
 fwupd_bios_setting_get_description(FwupdBiosSetting *self) G_GNUC_NON_NULL(1) G_GNUC_PURE;
+const gchar *
+fwupd_bios_setting_get_help_text(FwupdBiosSetting *self) G_GNUC_NON_NULL(1) G_GNUC_PURE;
 const gchar *
 fwupd_bios_setting_map_possible_value(FwupdBiosSetting *self, const gchar *key, GError **error)
     G_GNUC_NON_NULL(1, 2);
