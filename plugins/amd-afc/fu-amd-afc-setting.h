@@ -14,6 +14,7 @@ typedef struct {
 	FuAmdAfcSettingKind kind;
 	gchar *display_name;
 	gchar *language;
+	gchar *help_text;
 	GPtrArray *paths;   /* gchar * */
 	GPtrArray *options; /* FuAmdAfcOption * */
 	guint16 question_id;
