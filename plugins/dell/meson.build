@@ -23,3 +23,20 @@ plugin_builtin_dell = static_library(
   ],
 )
 plugin_builtins += plugin_builtin_dell
+
+if get_option('tests')
+  e = executable(
+    'dell-self-test',
+    sources: [
+      'fu-self-test.c',
+    ],
+    include_directories: plugin_incdirs,
+    dependencies: plugin_deps,
+    link_with: [
+      plugin_libs,
+      plugin_builtin_dell,
+    ],
+    c_args: cargs,
+  )
+  test('dell-self-test', e)
+endif
