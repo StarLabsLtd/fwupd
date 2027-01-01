@@ -398,18 +398,21 @@ fu_linux_fwattr_load_amd_wmi_aod_func(void)
 	fu_linux_fwattr_write_file(ppt_dir, "max_value", "230000000\n", 0444);
 	fu_linux_fwattr_write_file(ppt_dir, "scalar_increment", "1000\n", 0444);
 	fu_linux_fwattr_write_file(ppt_dir, "current_value", "", 0200);
+	fu_linux_fwattr_write_file(ppt_dir, "help_text", "Limits power.\nUse with care. \n", 0444);
 
 	/* read-only enumeration attribute with a single possible value (mode 0400 current_value) */
 	fu_linux_fwattr_write_file(mem_dir, "type", "enumeration\n", 0444);
 	fu_linux_fwattr_write_file(mem_dir, "display_name", "Memory clock (MHz)\n", 0444);
 	fu_linux_fwattr_write_file(mem_dir, "possible_values", "2800\n", 0444);
 	fu_linux_fwattr_write_file(mem_dir, "current_value", "2800\n", 0400);
+	fu_linux_fwattr_write_file(mem_dir, "help_text", " \n", 0444);
 
 	/* read-write enumeration attribute (mode 0600 current_value) */
 	fu_linux_fwattr_write_file(smt_dir, "type", "enumeration\n", 0444);
 	fu_linux_fwattr_write_file(smt_dir, "display_name", "SMT enable\n", 0444);
 	fu_linux_fwattr_write_file(smt_dir, "possible_values", "0;1\n", 0444);
 	fu_linux_fwattr_write_file(smt_dir, "current_value", "1\n", 0600);
+	fu_linux_fwattr_write_file(smt_dir, "help_text", "Two threads\xff\n", 0444);
 
 	/* top-level write-only debug_cmd should be ignored */
 	fu_linux_fwattr_write_file(attrs_dir, "debug_cmd", "", 0200);
@@ -434,6 +437,9 @@ fu_linux_fwattr_load_amd_wmi_aod_func(void)
 	g_assert_true(fu_bios_setting_has_flag(setting, FWUPD_BIOS_SETTING_FLAG_WRITABLE));
 	g_assert_false(fu_bios_setting_get_read_only(setting));
 	g_assert_null(fu_bios_setting_get_current_value(setting));
+	g_assert_cmpstr(fwupd_bios_setting_get_help_text(FWUPD_BIOS_SETTING(setting)),
+			==,
+			"Limits power.\nUse with care.");
 	g_assert_cmpuint(fu_bios_setting_get_lower_bound(setting), ==, 15000000);
 	g_assert_cmpuint(fu_bios_setting_get_upper_bound(setting), ==, 230000000);
 	g_assert_cmpuint(fu_bios_setting_get_scalar_increment(setting), ==, 1000);
@@ -464,6 +470,7 @@ fu_linux_fwattr_load_amd_wmi_aod_func(void)
 	g_assert_false(fu_bios_setting_has_flag(setting, FWUPD_BIOS_SETTING_FLAG_WRITABLE));
 	g_assert_true(fu_bios_setting_get_read_only(setting));
 	g_assert_cmpstr(fu_bios_setting_get_current_value(setting), ==, "2800");
+	g_assert_null(fwupd_bios_setting_get_help_text(FWUPD_BIOS_SETTING(setting)));
 	values = fu_bios_setting_get_possible_values(setting);
 	g_assert_cmpuint(values->len, ==, 1);
 	g_assert_cmpstr(g_ptr_array_index(values, 0), ==, "2800");
@@ -480,6 +487,9 @@ fu_linux_fwattr_load_amd_wmi_aod_func(void)
 	g_assert_true(fu_bios_setting_has_flag(setting, FWUPD_BIOS_SETTING_FLAG_WRITABLE));
 	g_assert_false(fu_bios_setting_get_read_only(setting));
 	g_assert_cmpstr(fu_bios_setting_get_current_value(setting), ==, "1");
+	g_assert_cmpstr(fwupd_bios_setting_get_help_text(FWUPD_BIOS_SETTING(setting)),
+			==,
+			"Two threads\uFFFD");
 
 	/* cleanup */
 	ret = fu_path_rmtree(tmpdir, &error);

@@ -1221,10 +1221,12 @@ LIBFWUPD_2027.0 {
     fwupd_bios_setting_flag_from_string;
     fwupd_bios_setting_flag_to_string;
     fwupd_bios_setting_get_flags;
+    fwupd_bios_setting_get_help_text;
     fwupd_bios_setting_get_parent;
     fwupd_bios_setting_has_flag;
     fwupd_bios_setting_remove_flag;
     fwupd_bios_setting_set_flags;
+    fwupd_bios_setting_set_help_text;
     fwupd_bios_setting_set_parent;
     fwupd_client_add_connect_func;
     fwupd_client_download_bytes2;

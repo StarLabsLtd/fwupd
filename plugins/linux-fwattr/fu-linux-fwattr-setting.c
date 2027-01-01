@@ -88,6 +88,25 @@ fu_linux_fwattr_setting_ensure_description(FuLinuxFwattrSetting *self, GError **
 	return TRUE;
 }
 
+static void
+fu_linux_fwattr_setting_ensure_help_text(FuLinuxFwattrSetting *self)
+{
+	g_autofree gchar *data = NULL;
+	g_autofree gchar *help_text = NULL;
+	g_autoptr(GError) error_local = NULL;
+
+	/* optional, so do not log when it does not exist */
+	if (!fu_linux_fwattr_setting_read_file(self, "help_text", &data, &error_local)) {
+		if (!g_error_matches(error_local, FWUPD_ERROR, FWUPD_ERROR_INVALID_FILE))
+			g_debug("%s", error_local->message);
+		return;
+	}
+	if (data[0] == '\0')
+		return;
+	help_text = g_utf8_make_valid(data, -1);
+	fwupd_bios_setting_set_help_text(FWUPD_BIOS_SETTING(self), help_text);
+}
+
 static guint64
 fu_linux_fwattr_setting_read_file_as_integer(FuLinuxFwattrSetting *self, /* nocheck:name */
 					     const gchar *key,
@@ -264,6 +283,7 @@ fu_linux_fwattr_setting_ensure_folder_attributes(FuLinuxFwattrSetting *self, GEr
 		return FALSE;
 	if (!fu_linux_fwattr_setting_ensure_description(self, &error_local))
 		g_debug("%s", error_local->message);
+	fu_linux_fwattr_setting_ensure_help_text(self);
 	return TRUE;
 }
 

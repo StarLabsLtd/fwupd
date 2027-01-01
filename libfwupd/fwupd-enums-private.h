@@ -582,6 +582,14 @@ G_BEGIN_DECLS
  **/
 #define FWUPD_RESULT_KEY_BIOS_SETTING_PARENT "BiosSettingParent"
 /**
+ * FWUPD_RESULT_KEY_BIOS_SETTING_HELP_TEXT: (skip)
+ *
+ * The BIOS setting help text.
+ *
+ * Since: 2027.0
+ **/
+#define FWUPD_RESULT_KEY_BIOS_SETTING_HELP_TEXT "BiosSettingHelpText"
+/**
  * FWUPD_RESULT_KEY_BIOS_SETTING_TARGET_VALUE: (skip)
  *
  * Result key to represent the value that would enable this attribute.

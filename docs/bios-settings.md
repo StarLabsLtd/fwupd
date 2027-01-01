@@ -202,6 +202,8 @@ The human-readable name and icon for each AppStream ID are defined in `fu-bios-s
 
 Settings that are created by a plugin rather than parsed from the kernel firmware-attributes class (such as the AMD `Dedicated Video Memory` setting) set this metadata directly on the object.
 
+fwupd 2027.0 and later also expose the **help text** the firmware has for the setting (`fwupd_bios_setting_get_help_text()`) when the kernel driver provides the optional `help_text` attribute.  This can be several sentences long, and is shown as-is because fwupd has no translations for it.
+
 None of this metadata is sensitive, so it is always available to unprivileged clients even when the current value is not.
 
 ## libfwupd
