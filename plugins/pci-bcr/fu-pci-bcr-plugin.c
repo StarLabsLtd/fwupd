@@ -57,6 +57,7 @@ fu_pci_bcr_plugin_add_security_attr_bioswe(FuPlugin *plugin, FuSecurityAttrs *at
 	/* no device */
 	if (!fu_plugin_has_private_flag(plugin, FU_PCI_BCR_PLUGIN_FLAG_HAS_DEVICE)) {
 		fu_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_NOT_FOUND);
+		fu_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA);
 		return;
 	}
 
@@ -85,6 +86,7 @@ fu_pci_bcr_plugin_add_security_attr_ble(FuPlugin *plugin, FuSecurityAttrs *attrs
 	/* no device */
 	if (!fu_plugin_has_private_flag(plugin, FU_PCI_BCR_PLUGIN_FLAG_HAS_DEVICE)) {
 		fu_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_NOT_FOUND);
+		fu_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA);
 		return;
 	}
 
@@ -112,6 +114,7 @@ fu_pci_bcr_plugin_add_security_attr_smm_bwp(FuPlugin *plugin, FuSecurityAttrs *a
 	/* no device */
 	if (!fu_plugin_has_private_flag(plugin, FU_PCI_BCR_PLUGIN_FLAG_HAS_DEVICE)) {
 		fu_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_NOT_FOUND);
+		fu_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA);
 		return;
 	}
 

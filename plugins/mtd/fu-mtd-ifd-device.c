@@ -35,6 +35,7 @@ fu_mtd_ifd_device_to_string(FuDevice *device, guint idt, GString *str)
 static void
 fu_mtd_ifd_device_add_security_attr_desc(FuMtdIfdDevice *self, FuSecurityAttrs *attrs)
 {
+	FuDevice *proxy = fu_device_get_proxy(FU_DEVICE(self), NULL);
 	g_autoptr(FuSecurityAttr) attr = NULL;
 	FuIfdAccess ifd_access_global = FALSE;
 	FuIfdRegion regions[] = {FU_IFD_REGION_BIOS, FU_IFD_REGION_ME, FU_IFD_REGION_EC};
@@ -56,6 +57,13 @@ fu_mtd_ifd_device_add_security_attr_desc(FuMtdIfdDevice *self, FuSecurityAttrs *
 	if (ifd_access_global & FU_IFD_ACCESS_WRITE) {
 		fu_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_ACTION_CONTACT_OEM);
 		fu_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_NOT_VALID);
+		return;
+	}
+
+	/* FLOCKDN is unset */
+	if (proxy != NULL && fu_device_has_private_flag(proxy, FU_MTD_DEVICE_FLAG_FLOCKDN_UNSET)) {
+		fu_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_ACTION_CONTACT_OEM);
+		fu_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_NOT_LOCKED);
 		return;
 	}
 

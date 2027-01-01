@@ -4,7 +4,7 @@
 #[derive(Bitfield, ToString)]
 enum FuMtdIntelSpiFlags {
     None = 0,
-    Protected = 1 << 0,
+    Locked = 1 << 0,
     BiosLocked = 1 << 1,
-    SmmBwp = 1 << 2,
+    Protected = 1 << 2,
 }

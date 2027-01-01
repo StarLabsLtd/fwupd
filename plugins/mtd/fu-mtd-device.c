@@ -36,8 +36,6 @@ G_DEFINE_TYPE_WITH_PRIVATE(FuMtdDevice, fu_mtd_device, FU_TYPE_UDEV_DEVICE)
 
 #define FU_MTD_DEVICE_IOCTL_TIMEOUT 5000 /* ms */
 
-#define FU_MTD_DEVICE_FLAG_HAS_INTEL_SPI "has-intel-spi"
-
 static void
 fu_mtd_device_to_string(FuDevice *device, guint idt, GString *str)
 {
@@ -418,7 +416,7 @@ fu_mtd_device_ensure_lockout_inhibit(FuMtdDevice *self)
 {
 	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
 
-	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_PROTECTED)
+	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_LOCKED)
 		fu_device_add_problem(FU_DEVICE(self), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
 	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_BIOS_LOCKED) {
 		g_autoptr(FuDevice) child_device =
@@ -493,73 +491,6 @@ fu_mtd_device_security_attr_set_locked(FuSecurityAttr *attr, gboolean locked)
 }
 
 static void
-fu_mtd_device_add_security_attrs_bioswe(FuMtdDevice *self, FuSecurityAttrs *attrs)
-{
-	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
-	g_autoptr(FuSecurityAttr) attr = NULL;
-
-	/* create attr */
-	attr = fu_device_security_attr_new(FU_DEVICE(self), FWUPD_SECURITY_ATTR_ID_SPI_BIOSWE);
-	fu_security_attr_set_result_success(attr, FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED);
-	fu_security_attr_add_obsolete(attr, "pci_bcr");
-	fu_security_attrs_append(attrs, attr);
-
-	/* write not disabled */
-	if ((priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_PROTECTED) == 0) {
-		fu_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_ENABLED);
-		fu_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_ACTION_CONTACT_OEM);
-		return;
-	}
-
-	/* success */
-	fu_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_SUCCESS);
-}
-
-static void
-fu_mtd_device_add_security_attrs_ble(FuMtdDevice *self, FuSecurityAttrs *attrs)
-{
-	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
-	g_autoptr(FuSecurityAttr) attr = NULL;
-
-	/* create attr */
-	attr = fu_device_security_attr_new(FU_DEVICE(self), FWUPD_SECURITY_ATTR_ID_SPI_BLE);
-	fu_security_attr_set_result_success(attr, FWUPD_SECURITY_ATTR_RESULT_ENABLED);
-	fu_security_attr_add_obsolete(attr, "pci_bcr");
-	fu_security_attrs_append(attrs, attr);
-
-	/* not locked */
-	if ((priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_BIOS_LOCKED) == 0) {
-		fu_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_NOT_ENABLED);
-		return;
-	}
-
-	/* success */
-	fu_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_SUCCESS);
-}
-
-static void
-fu_mtd_device_add_security_attrs_smm_bwp(FuMtdDevice *self, FuSecurityAttrs *attrs)
-{
-	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
-	g_autoptr(FuSecurityAttr) attr = NULL;
-
-	/* create attr */
-	attr = fu_device_security_attr_new(FU_DEVICE(self), FWUPD_SECURITY_ATTR_ID_SPI_SMM_BWP);
-	fu_security_attr_set_result_success(attr, FWUPD_SECURITY_ATTR_RESULT_LOCKED);
-	fu_security_attr_add_obsolete(attr, "pci_bcr");
-	fu_security_attrs_append(attrs, attr);
-
-	/* not locked */
-	if ((priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_SMM_BWP) == 0) {
-		fu_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_NOT_LOCKED);
-		return;
-	}
-
-	/* success */
-	fu_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_SUCCESS);
-}
-
-static void
 fu_mtd_device_add_security_attrs_mlock(FuMtdDevice *self, FuSecurityAttrs *attrs)
 {
 	gboolean locked = FALSE;
@@ -602,13 +533,6 @@ fu_mtd_device_add_security_attrs(FuDevice *device, FuSecurityAttrs *attrs)
 	/* MEMISLOCKED is only meaningful on NOR flash */
 	if (g_strcmp0(priv->mtd_type, "nor") == 0)
 		fu_mtd_device_add_security_attrs_mlock(self, attrs);
-
-	/* only for intel hardware */
-	if (fu_device_has_private_flag(FU_DEVICE(self), FU_MTD_DEVICE_FLAG_HAS_INTEL_SPI)) {
-		fu_mtd_device_add_security_attrs_bioswe(self, attrs);
-		fu_mtd_device_add_security_attrs_ble(self, attrs);
-		fu_mtd_device_add_security_attrs_smm_bwp(self, attrs);
-	}
 }
 
 static gboolean
@@ -620,9 +544,9 @@ fu_mtd_device_ensure_intel_spi(FuMtdDevice *self, GError **error)
 		const gchar *basename;
 		FuMtdIntelSpiFlags intel_spi_flag;
 	} map[] = {
-	    {"intel_spi_locked", FU_MTD_INTEL_SPI_FLAG_PROTECTED},
+	    {"intel_spi_locked", FU_MTD_INTEL_SPI_FLAG_LOCKED},
 	    {"intel_spi_bios_locked", FU_MTD_INTEL_SPI_FLAG_BIOS_LOCKED},
-	    {"intel_spi_protected", FU_MTD_INTEL_SPI_FLAG_SMM_BWP},
+	    {"intel_spi_protected", FU_MTD_INTEL_SPI_FLAG_PROTECTED},
 	};
 
 	pci_parent = fu_device_get_backend_parent_with_subsystem(FU_DEVICE(self), "pci", error);
@@ -647,10 +571,12 @@ fu_mtd_device_ensure_intel_spi(FuMtdDevice *self, GError **error)
 		g_debug("%s=%s", map[i].basename, value);
 		if (g_strcmp0(value, "1") == 0)
 			priv->intel_spi_flags |= map[i].intel_spi_flag;
+		else if (map[i].intel_spi_flag == FU_MTD_INTEL_SPI_FLAG_LOCKED)
+			fu_device_add_private_flag(FU_DEVICE(self),
+						   FU_MTD_DEVICE_FLAG_FLOCKDN_UNSET);
 	}
 
 	/* success */
-	fu_device_add_private_flag(FU_DEVICE(self), FU_MTD_DEVICE_FLAG_HAS_INTEL_SPI);
 	fu_mtd_device_ensure_lockout_inhibit(self);
 	return TRUE;
 }
@@ -696,7 +622,7 @@ fu_mtd_device_setup(FuDevice *device, GError **error)
 
 	/* prevented by policy */
 	if (!fu_mtd_device_ensure_intel_spi(self, &error_intel))
-		g_debug("failed to get BCR flags: %s", error_intel->message);
+		g_debug("failed to get Intel SPI flags: %s", error_intel->message);
 
 	/* success */
 	return TRUE;
@@ -1411,6 +1337,6 @@ fu_mtd_device_class_init(FuMtdDeviceClass *klass)
 	device_class->write_firmware = fu_mtd_device_write_firmware;
 	device_class->set_quirk_kv = fu_mtd_device_set_quirk_kv;
 	fu_device_register_private_flag(device_class, FU_MTD_DEVICE_FLAG_SMBIOS_VERSION_FALLBACK);
-	fu_device_register_private_flag(device_class, FU_MTD_DEVICE_FLAG_HAS_INTEL_SPI);
+	fu_device_register_private_flag(device_class, FU_MTD_DEVICE_FLAG_FLOCKDN_UNSET);
 	device_class->add_security_attrs = fu_mtd_device_add_security_attrs;
 }

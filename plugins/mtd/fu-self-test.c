@@ -138,6 +138,65 @@ fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboo
 		fu_test_mtd_device_add_memislocked_event(FU_MTD_DEVICE(device), locked);
 	return FU_MTD_DEVICE(g_steal_pointer(&device));
 }
+
+static void
+fu_test_mtd_device_add_sysfs_event(FuMtdDevice *device, const gchar *attr, const gchar *value)
+{
+	g_autofree gchar *event_id = g_strdup_printf("ReadAttr:Attr=%s", attr);
+	g_autoptr(FuDeviceEvent) event = fu_device_event_new(event_id);
+
+	/* the file cannot be read */
+	if (value == NULL)
+		return;
+	fu_device_event_set_str(event, "Data", value);
+	fu_device_add_event(FU_DEVICE(device), event);
+}
+
+static FuMtdDevice *
+fu_test_mtd_device_new_for_intel_spi(FuTest *self,
+				     const gchar *locked,
+				     const gchar *bios_locked,
+				     const gchar *protected)
+{
+	gboolean ret;
+	g_autofree gchar *filename = NULL;
+	g_autoptr(FuBackend) backend = g_object_new(FU_TYPE_BACKEND, "context", self->ctx, NULL);
+	g_autoptr(FuDeviceEvent) event_firmware = fu_device_event_new("MtdReadFirmware");
+	g_autoptr(FuDeviceEvent) event_parent =
+	    fu_device_event_new("GetBackendParent:Subsystem=pci");
+	g_autoptr(FuFirmware) firmware = NULL;
+	g_autoptr(FuMtdDevice) device = NULL;
+	g_autoptr(GBytes) blob = NULL;
+	g_autoptr(GError) error = NULL;
+
+	device = fu_test_mtd_device_new_for_security_attrs(self, FALSE, FALSE);
+	fu_device_set_backend(FU_DEVICE(device), backend);
+	fu_device_set_firmware_gtype(FU_DEVICE(device), FU_TYPE_IFD_FIRMWARE);
+
+	/* emulate the image, which has a desc, bios and me region */
+	filename = g_test_build_filename(G_TEST_DIST, "tests", "mtd-ifd.builder.json", NULL);
+	firmware = fu_firmware_new_from_filename(filename, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(firmware);
+	blob = fu_firmware_write(firmware, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(blob);
+	fu_device_event_set_bytes(event_firmware, "Data", blob);
+	fu_device_add_event(FU_DEVICE(device), event_firmware);
+
+	/* emulate the PCI parent */
+	fu_device_event_set_str(event_parent, "GType", "FuUdevDevice");
+	fu_device_event_set_i64(event_parent, "Vid", FU_PCI_VENDOR_ID_INTEL);
+	fu_device_add_event(FU_DEVICE(device), event_parent);
+	fu_test_mtd_device_add_sysfs_event(device, "intel_spi_locked", locked);
+	fu_test_mtd_device_add_sysfs_event(device, "intel_spi_bios_locked", bios_locked);
+	fu_test_mtd_device_add_sysfs_event(device, "intel_spi_protected", protected);
+
+	ret = fu_device_setup(FU_DEVICE(device), &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+	return g_steal_pointer(&device);
+}
 #endif
 
 static FuFirmware *
@@ -319,6 +378,51 @@ fu_test_mtd_ifd_device_security_attrs_non_desc_func(gconstpointer user_data)
 }
 
 static void
+fu_test_mtd_ifd_device_security_attrs_flockdn_func(gconstpointer user_data)
+{
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
+	FuTest *self = (FuTest *)user_data;
+	struct {
+		const gchar *locked;
+		const gchar *bios_locked;
+		FwupdSecurityAttrResult result;
+	} data[] = {
+	    {"0", "1", FWUPD_SECURITY_ATTR_RESULT_NOT_LOCKED},
+	    {"0", NULL, FWUPD_SECURITY_ATTR_RESULT_NOT_LOCKED},
+	    {"1", "1", FWUPD_SECURITY_ATTR_RESULT_LOCKED},
+	    {NULL, NULL, FWUPD_SECURITY_ATTR_RESULT_LOCKED}, /* kernel before 6.13 */
+	};
+
+	for (guint i = 0; i < G_N_ELEMENTS(data); i++) {
+		g_autoptr(FuDevice) child = NULL;
+		g_autoptr(FuMtdDevice) device = NULL;
+		g_autoptr(FuSecurityAttr) attr = NULL;
+		g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
+		g_autoptr(GError) error = NULL;
+
+		device = fu_test_mtd_device_new_for_intel_spi(self,
+							      data[i].locked,
+							      data[i].bios_locked,
+							      "1");
+		child = fu_device_get_child_by_logical_id(FU_DEVICE(device), "desc", &error);
+		g_assert_no_error(error);
+		g_assert_nonnull(child);
+		fu_device_set_plugin(child, "mtd");
+
+		fu_device_add_security_attrs(child, attrs);
+		attr = fu_security_attrs_get_by_appstream_id(attrs,
+							     FWUPD_SECURITY_ATTR_ID_SPI_DESCRIPTOR,
+							     &error);
+		g_assert_no_error(error);
+		g_assert_nonnull(attr);
+		g_assert_cmpint(fu_security_attr_get_result(attr), ==, data[i].result);
+	}
+#endif
+}
+
+static void
 fu_test_mtd_device_security_attrs_locked_func(gconstpointer user_data)
 {
 #ifndef HAVE_MTD_USER_H
@@ -389,6 +493,34 @@ fu_test_mtd_device_security_attrs_missing_func(gconstpointer user_data)
 			==,
 			FWUPD_SECURITY_ATTR_RESULT_NOT_SUPPORTED);
 	g_assert_true(fu_security_attr_has_flag(attr, FWUPD_SECURITY_ATTR_FLAG_MISSING_DATA));
+#endif
+}
+
+static void
+fu_test_mtd_device_intel_spi_read_only_func(gconstpointer user_data)
+{
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
+	FuTest *self = (FuTest *)user_data;
+	const gchar *appstream_ids[] = {FWUPD_SECURITY_ATTR_ID_SPI_BIOSWE,
+					FWUPD_SECURITY_ATTR_ID_SPI_BLE,
+					FWUPD_SECURITY_ATTR_ID_SPI_SMM_BWP};
+	g_autoptr(FuMtdDevice) device = NULL;
+	g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
+
+	/* the kernel driver is read-only by default, whatever the hardware is set to */
+	device = fu_test_mtd_device_new_for_intel_spi(self, "1", "1", "1");
+	g_assert_true(
+	    fu_device_has_problem(FU_DEVICE(device), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED));
+
+	/* only the pci-bcr plugin can check these */
+	fu_device_add_security_attrs(FU_DEVICE(device), attrs);
+	for (guint i = 0; i < G_N_ELEMENTS(appstream_ids); i++) {
+		g_autoptr(FuSecurityAttr) attr =
+		    fu_security_attrs_get_by_appstream_id(attrs, appstream_ids[i], NULL);
+		g_assert_null(attr);
+	}
 #endif
 }
 
@@ -753,6 +885,9 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/ifd-device/security-attrs/non-desc",
 			     self,
 			     fu_test_mtd_ifd_device_security_attrs_non_desc_func);
+	g_test_add_data_func("/mtd/ifd-device/security-attrs/flockdn",
+			     self,
+			     fu_test_mtd_ifd_device_security_attrs_flockdn_func);
 	g_test_add_data_func("/mtd/device/security-attrs/locked",
 			     self,
 			     fu_test_mtd_device_security_attrs_locked_func);
@@ -762,6 +897,9 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/device/security-attrs/missing",
 			     self,
 			     fu_test_mtd_device_security_attrs_missing_func);
+	g_test_add_data_func("/mtd/device/intel-spi/read-only",
+			     self,
+			     fu_test_mtd_device_intel_spi_read_only_func);
 	g_test_add_data_func("/mtd/device/quirk/metadata-offset",
 			     self,
 			     fu_test_mtd_device_quirk_metadata_offset_func);
