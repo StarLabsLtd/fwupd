@@ -8,6 +8,7 @@
 
 #include <fwupdplugin.h>
 
+#include "fwupd-stream-input-stream-private.h"
 #include "fwupd-test.h"
 
 #include "fu-context-private.h"
@@ -554,6 +555,49 @@ fu_firmware_fmap_func(void)
 	g_assert_cmpstr(csum,
 			==,
 			"229fcd952264f42ae4853eda7e716cc5c1ae18e7f804a6ba39ab1dfde5737d7e");
+}
+
+static void
+fu_firmware_magic_read_error_func(void)
+{
+	gboolean ret;
+	g_autoptr(FuFirmware) firmware = fu_fmap_firmware_new();
+	g_autoptr(GByteArray) buf = g_byte_array_new();
+	g_autoptr(GBytes) blob = g_bytes_new_static("hello", 5);
+	g_autoptr(GBytes) blob2 = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GInputStream) base_stream =		/* nocheck:blocked */
+	    g_memory_input_stream_new_from_bytes(blob); /* nocheck:blocked */
+	g_autoptr(FuInputStream) stream =
+	    FWUPD_INPUT_STREAM(fwupd_stream_input_stream_new(base_stream));
+	g_autoptr(FuInputStream) stream2 = fu_composite_input_stream_new();
+
+	/* reading a closed stream fails */
+	ret = g_input_stream_close(base_stream, NULL, &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+	ret = fu_firmware_parse_stream(firmware, stream, 0x0, FU_FIRMWARE_PARSE_FLAG_NONE, &error);
+	g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_READ);
+	g_assert_false(ret);
+	g_clear_error(&error);
+
+	/* magic at the end of the first 64KiB block, but the rest of the header fails to read */
+	fu_byte_array_set_size(buf, 0x10000 - 9, 0x0);
+	g_byte_array_append(buf, (const guint8 *)"__FMAP__\x01", 9);
+	blob2 = g_bytes_new(buf->data, buf->len);
+	ret =
+	    fu_composite_input_stream_add_bytes(FU_COMPOSITE_INPUT_STREAM(stream2), blob2, &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+	ret = fu_composite_input_stream_add_stream(FU_COMPOSITE_INPUT_STREAM(stream2),
+						   stream,
+						   &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+	ret = fu_firmware_parse_stream(firmware, stream2, 0x0, FU_FIRMWARE_PARSE_FLAG_NONE, &error);
+	g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_INVALID_FILE);
+	g_assert_true(g_str_has_prefix(error->message, "FuStructFmap failed read"));
+	g_assert_false(ret);
 }
 
 static void
@@ -1627,6 +1671,7 @@ main(int argc, char **argv)
 	g_test_add_func("/fwupd/firmware/dfu-patch", fu_firmware_dfu_patch_func);
 	g_test_add_func("/fwupd/firmware/dfuse", fu_firmware_dfuse_func);
 	g_test_add_func("/fwupd/firmware/fmap", fu_firmware_fmap_func);
+	g_test_add_func("/fwupd/firmware/magic-read-error", fu_firmware_magic_read_error_func);
 	g_test_add_func("/fwupd/firmware/gtypes", fu_firmware_new_from_gtypes_func);
 	g_test_add_func("/fwupd/firmware/sorted", fu_firmware_sorted_func);
 	return g_test_run();
