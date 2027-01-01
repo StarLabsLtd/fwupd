@@ -418,7 +418,7 @@ fu_mtd_device_ensure_lockout_inhibit(FuMtdDevice *self)
 {
 	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
 
-	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_PROTECTED)
+	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_LOCKED)
 		fu_device_add_problem(FU_DEVICE(self), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
 	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_BIOS_LOCKED) {
 		g_autoptr(FuDevice) child_device =
@@ -505,7 +505,7 @@ fu_mtd_device_add_security_attrs_bioswe(FuMtdDevice *self, FuSecurityAttrs *attr
 	fu_security_attrs_append(attrs, attr);
 
 	/* write not disabled */
-	if ((priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_PROTECTED) == 0) {
+	if ((priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_LOCKED) == 0) {
 		fu_security_attr_set_result(attr, FWUPD_SECURITY_ATTR_RESULT_ENABLED);
 		fu_security_attr_add_flag(attr, FWUPD_SECURITY_ATTR_FLAG_ACTION_CONTACT_OEM);
 		return;
@@ -620,7 +620,7 @@ fu_mtd_device_ensure_intel_spi(FuMtdDevice *self, GError **error)
 		const gchar *basename;
 		FuMtdIntelSpiFlags intel_spi_flag;
 	} map[] = {
-	    {"intel_spi_locked", FU_MTD_INTEL_SPI_FLAG_PROTECTED},
+	    {"intel_spi_locked", FU_MTD_INTEL_SPI_FLAG_LOCKED},
 	    {"intel_spi_bios_locked", FU_MTD_INTEL_SPI_FLAG_BIOS_LOCKED},
 	    {"intel_spi_protected", FU_MTD_INTEL_SPI_FLAG_SMM_BWP},
 	};
@@ -647,6 +647,9 @@ fu_mtd_device_ensure_intel_spi(FuMtdDevice *self, GError **error)
 		g_debug("%s=%s", map[i].basename, value);
 		if (g_strcmp0(value, "1") == 0)
 			priv->intel_spi_flags |= map[i].intel_spi_flag;
+		else if (map[i].intel_spi_flag == FU_MTD_INTEL_SPI_FLAG_LOCKED)
+			fu_device_add_private_flag(FU_DEVICE(self),
+						   FU_MTD_DEVICE_FLAG_FLOCKDN_UNSET);
 	}
 
 	/* success */
@@ -1412,5 +1415,6 @@ fu_mtd_device_class_init(FuMtdDeviceClass *klass)
 	device_class->set_quirk_kv = fu_mtd_device_set_quirk_kv;
 	fu_device_register_private_flag(device_class, FU_MTD_DEVICE_FLAG_SMBIOS_VERSION_FALLBACK);
 	fu_device_register_private_flag(device_class, FU_MTD_DEVICE_FLAG_HAS_INTEL_SPI);
+	fu_device_register_private_flag(device_class, FU_MTD_DEVICE_FLAG_FLOCKDN_UNSET);
 	device_class->add_security_attrs = fu_mtd_device_add_security_attrs;
 }
