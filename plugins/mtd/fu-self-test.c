@@ -561,6 +561,33 @@ fu_test_mtd_device_read_firmware_invalid_gtype_func(gconstpointer user_data)
 }
 
 static void
+fu_test_mtd_device_read_firmware_save_error_func(gconstpointer user_data)
+{
+	FuTest *self = (FuTest *)user_data;
+	g_autoptr(FuDevice) device = g_object_new(FU_TYPE_MTD_DEVICE, "context", self->ctx, NULL);
+	g_autoptr(FuFirmware) firmware = NULL;
+	g_autoptr(FuProgress) progress = fu_progress_new(NULL);
+	g_autoptr(GError) error = NULL;
+
+	/* can be opened, but there is no data to read */
+	fu_udev_device_set_device_file(FU_UDEV_DEVICE(device), "/dev/null");
+
+	/* fails when parsing, not when saving the event */
+	fu_context_add_flag(self->ctx, FU_CONTEXT_FLAG_SAVE_EVENTS);
+	firmware = fu_device_read_firmware(device, progress, FU_FIRMWARE_PARSE_FLAG_NONE, &error);
+	fu_context_remove_flag(self->ctx, FU_CONTEXT_FLAG_SAVE_EVENTS);
+	g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_NOT_SUPPORTED);
+	g_assert_null(firmware);
+	g_clear_error(&error);
+
+	/* the emulated device gets the read error */
+	fu_device_add_flag(device, FWUPD_DEVICE_FLAG_EMULATED);
+	firmware = fu_device_read_firmware(device, progress, FU_FIRMWARE_PARSE_FLAG_NONE, &error);
+	g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_INVALID_FILE);
+	g_assert_null(firmware);
+}
+
+static void
 fu_test_mtd_device_ifd_func(gconstpointer user_data)
 {
 	FuTest *self = (FuTest *)user_data;
@@ -784,6 +811,9 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/device/read-firmware/invalid-gtype",
 			     self,
 			     fu_test_mtd_device_read_firmware_invalid_gtype_func);
+	g_test_add_data_func("/mtd/device/read-firmware/save-error",
+			     self,
+			     fu_test_mtd_device_read_firmware_save_error_func);
 	g_test_add_data_func("/mtd/device/uswid", self, fu_test_mtd_device_uswid_func);
 	g_test_add_data_func("/mtd/device/ifd", self, fu_test_mtd_device_ifd_func);
 	g_test_add_data_func("/mtd/device/fmap", self, fu_test_mtd_device_fmap_func);
