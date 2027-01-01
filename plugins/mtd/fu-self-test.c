@@ -24,6 +24,7 @@
 #include "fu-mtd-ifd-device.h"
 #include "fu-security-attrs-private.h"
 #include "fu-udev-device-private.h"
+#include "fu-uswid-struct.h"
 
 typedef struct {
 	FuContext *ctx;
@@ -659,26 +660,54 @@ fu_test_mtd_device_fmap_func(gconstpointer user_data)
 
 #ifdef HAVE_MTD_USER_H
 static GBytes *
-fu_test_mtd_fmap_image_new(guint32 fmap_size, guint32 area_offset, guint32 area_size)
+fu_test_mtd_fmap_image_new(guint32 rw_addr,
+			   guint32 sbom_addr,
+			   guint32 sbom_size,
+			   guint32 uswid_offset,
+			   guint32 uswid_payloadsz)
 {
+	const struct {
+		const gchar *id;
+		guint32 addr;
+		guint32 size;
+	} areas[] = {{"RW", rw_addr, 0x10000}, {"SBOM", sbom_addr, sbom_size}};
 	g_autoptr(FuStructFmap) st = fu_struct_fmap_new();
-	g_autoptr(FuStructFmapArea) st_area = fu_struct_fmap_area_new();
+	g_autoptr(FuStructUswid) st_uswid = fu_struct_uswid_new();
 	g_autoptr(GByteArray) buf = g_byte_array_new();
 
 	/* FMAP at 0x100 */
 	fu_byte_array_set_size(buf, 0x100, 0xFF);
-	fu_struct_fmap_set_size(st, fmap_size);
-	fu_struct_fmap_set_nareas(st, 1);
-	fu_struct_fmap_area_set_offset(st_area, area_offset);
-	fu_struct_fmap_area_set_size(st_area, area_size);
+	fu_struct_fmap_set_size(st, 0x40000);
+	fu_struct_fmap_set_nareas(st, G_N_ELEMENTS(areas));
 	fu_byte_array_append_array(buf, st->buf);
-	fu_byte_array_append_array(buf, st_area->buf);
-	fu_byte_array_set_size(buf, 0x1000, 0xFF);
+	for (guint i = 0; i < G_N_ELEMENTS(areas); i++) {
+		gboolean ret;
+		g_autoptr(FuStructFmapArea) st_area = fu_struct_fmap_area_new();
+		g_autoptr(GError) error = NULL;
+
+		fu_struct_fmap_area_set_offset(st_area, areas[i].addr);
+		fu_struct_fmap_area_set_size(st_area, areas[i].size);
+		ret = fu_struct_fmap_area_set_name(st_area, areas[i].id, &error);
+		g_assert_no_error(error);
+		g_assert_true(ret);
+		fu_byte_array_append_array(buf, st_area->buf);
+	}
+
+	/* the uSWID can start further into the SBOM region */
+	fu_byte_array_set_size(buf, sbom_addr + uswid_offset, 0xFF);
+	fu_struct_uswid_set_payloadsz(st_uswid, uswid_payloadsz);
+	fu_struct_uswid_set_format(st_uswid, FU_USWID_PAYLOAD_FORMAT_SPDX);
+	fu_byte_array_append_array(buf, st_uswid->buf);
+	fu_byte_array_set_size(buf, 0x40000, 0xFF);
 	return g_bytes_new(buf->data, buf->len);
 }
 
 static FuFirmware *
-fu_test_mtd_fmap_prepare_firmware(FuTest *self, GBytes *flash, GBytes *blob, GError **error)
+fu_test_mtd_fmap_prepare_firmware(FuTest *self,
+				  const gchar *regions,
+				  GBytes *flash,
+				  GBytes *blob,
+				  GError **error)
 {
 	gboolean ret;
 	g_autoptr(FuDeviceEvent) event = fu_device_event_new("MtdReadFirmware");
@@ -697,6 +726,15 @@ fu_test_mtd_fmap_prepare_firmware(FuTest *self, GBytes *flash, GBytes *blob, GEr
 				     &error_local);
 	g_assert_no_error(error_local);
 	g_assert_true(ret);
+	if (regions != NULL) {
+		ret = fu_device_set_quirk_kv(FU_DEVICE(device),
+					     "MtdFmapRegions",
+					     regions,
+					     FU_CONTEXT_QUIRK_SOURCE_DB,
+					     &error_local);
+		g_assert_no_error(error_local);
+		g_assert_true(ret);
+	}
 	ret = fu_device_setup(FU_DEVICE(device), &error_local);
 	g_assert_no_error(error_local);
 	g_assert_true(ret);
@@ -720,13 +758,13 @@ fu_test_mtd_device_fmap_whole_file_func(gconstpointer user_data)
 	FuTest *self = (FuTest *)user_data;
 	gboolean ret;
 	g_autoptr(FuFirmware) firmware = NULL;
-	g_autoptr(GBytes) blob = fu_test_mtd_fmap_image_new(0x1000, 0x200, 0x80);
+	g_autoptr(GBytes) blob = fu_test_mtd_fmap_image_new(0x10000, 0x30000, 0x10000, 0x10, 1);
 	g_autoptr(GBytes) blob_write = NULL;
-	g_autoptr(GBytes) flash = fu_test_mtd_fmap_image_new(0x1000, 0x0, 0x100);
+	g_autoptr(GBytes) flash = fu_test_mtd_fmap_image_new(0x10000, 0x20000, 0x10000, 0x10, 1);
 	g_autoptr(GError) error = NULL;
 
 	/* with no regions, everything before the FMAP is written too */
-	firmware = fu_test_mtd_fmap_prepare_firmware(self, flash, blob, &error);
+	firmware = fu_test_mtd_fmap_prepare_firmware(self, NULL, flash, blob, &error);
 	g_assert_no_error(error);
 	g_assert_cmpint(fu_firmware_get_size(firmware), ==, g_bytes_get_size(blob));
 	blob_write = fu_firmware_get_bytes(firmware, &error);
@@ -746,13 +784,72 @@ fu_test_mtd_device_fmap_cut_short_func(gconstpointer user_data)
 #else
 	FuTest *self = (FuTest *)user_data;
 	g_autoptr(FuFirmware) firmware = NULL;
-	g_autoptr(GBytes) blob = fu_test_mtd_fmap_image_new(0x1001, 0x0, 0x100);
-	g_autoptr(GBytes) flash = fu_test_mtd_fmap_image_new(0x1000, 0x0, 0x100);
+	g_autoptr(GBytes) flash = fu_test_mtd_fmap_image_new(0x10000, 0x20000, 0x10000, 0x10, 1);
+	g_autoptr(GBytes) blob = g_bytes_new_from_bytes(flash, 0, g_bytes_get_size(flash) - 1);
 	g_autoptr(GError) error = NULL;
 
-	firmware = fu_test_mtd_fmap_prepare_firmware(self, flash, blob, &error);
+	firmware = fu_test_mtd_fmap_prepare_firmware(self, NULL, flash, blob, &error);
 	g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_INVALID_DATA);
 	g_assert_null(firmware);
+#endif
+}
+
+static void
+fu_test_mtd_device_fmap_regions_func(gconstpointer user_data)
+{
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
+	FuTest *self = (FuTest *)user_data;
+	const struct {
+		guint32 rw_addr;
+		guint32 sbom_addr;
+		guint32 sbom_size;
+		guint32 uswid_offset;
+		guint32 uswid_payloadsz;
+		gboolean accepted;
+	} items[] = {
+	    {0x10000, 0x20000, 0x10000, 0x10, 1, TRUE},
+	    {0x10000, 0x20000, 0x10000, 0x20, 2, TRUE},	 /* different uSWID */
+	    {0x10000, 0x20000, 0x20000, 0x10, 1, FALSE}, /* SBOM resized */
+	};
+	g_autoptr(GBytes) flash = fu_test_mtd_fmap_image_new(0x10000, 0x20000, 0x10000, 0x10, 1);
+
+	for (guint i = 0; i < G_N_ELEMENTS(items); i++) {
+		gboolean ret;
+		g_autoptr(FuFirmware) firmware = NULL;
+		g_autoptr(FuFirmware) img = NULL;
+		g_autoptr(GBytes) blob = fu_test_mtd_fmap_image_new(items[i].rw_addr,
+								    items[i].sbom_addr,
+								    items[i].sbom_size,
+								    items[i].uswid_offset,
+								    items[i].uswid_payloadsz);
+		g_autoptr(GBytes) blob_region = NULL;
+		g_autoptr(GBytes) blob_write = NULL;
+		g_autoptr(GError) error = NULL;
+
+		firmware = fu_test_mtd_fmap_prepare_firmware(self, "RW,SBOM", flash, blob, &error);
+		if (!items[i].accepted) {
+			g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_INVALID_FILE);
+			g_assert_null(firmware);
+			continue;
+		}
+		g_assert_no_error(error);
+		g_assert_nonnull(firmware);
+
+		/* everything before the uSWID is written too */
+		img = fu_firmware_get_image_by_id(firmware, "SBOM", &error);
+		g_assert_no_error(error);
+		g_assert_nonnull(img);
+		g_assert_cmpint(fu_firmware_get_addr(img), ==, items[i].sbom_addr);
+		blob_write = fu_firmware_get_bytes(img, &error);
+		g_assert_no_error(error);
+		g_assert_nonnull(blob_write);
+		blob_region = g_bytes_new_from_bytes(blob, items[i].sbom_addr, items[i].sbom_size);
+		ret = fu_bytes_compare(blob_write, blob_region, &error);
+		g_assert_no_error(error);
+		g_assert_true(ret);
+	}
 #endif
 }
 
@@ -893,6 +990,9 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/device/fmap/cut-short",
 			     self,
 			     fu_test_mtd_device_fmap_cut_short_func);
+	g_test_add_data_func("/mtd/device/fmap/regions",
+			     self,
+			     fu_test_mtd_device_fmap_regions_func);
 	g_test_add_data_func("/mtd/device/smbios", self, fu_test_mtd_device_smbios_func);
 	return g_test_run();
 }

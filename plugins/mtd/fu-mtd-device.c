@@ -1176,7 +1176,11 @@ fu_mtd_device_fmap_prepare_firmware(FuMtdDevice *self,
 	g_autoptr(FuFirmware) firmware = fu_fmap_firmware_new();
 
 	/* parse FMAP header */
-	if (!fu_firmware_parse_stream(firmware, stream, priv->fmap_offset, flags, error))
+	if (!fu_firmware_parse_stream(firmware,
+				      stream,
+				      priv->fmap_offset,
+				      flags | FU_FIRMWARE_PARSE_FLAG_ONLY_PARTITION_LAYOUT,
+				      error))
 		return NULL;
 
 	/* check each FMAP area in order */
