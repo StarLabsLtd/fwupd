@@ -17,6 +17,8 @@ struct _FuMtdDeviceClass {
 
 #define FU_MTD_DEVICE_FLAG_SMBIOS_VERSION_FALLBACK "smbios-version-fallback"
 
+guint64
+fu_mtd_device_get_erasesize(FuMtdDevice *self) G_GNUC_NON_NULL(1);
 gboolean
 fu_mtd_device_write_image(FuMtdDevice *self, FuFirmware *img, FuProgress *progress, GError **error)
     G_GNUC_NON_NULL(1, 2, 3);

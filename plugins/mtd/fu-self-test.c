@@ -104,7 +104,7 @@ fu_test_mtd_device_write_sysfs_attr(const gchar *sysfs_path, const gchar *attr, 
 }
 
 static FuMtdDevice *
-fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboolean locked)
+fu_test_mtd_device_new(FuTest *self, const gchar *flags, const gchar *erasesize)
 {
 	gboolean ret;
 	g_autofree gchar *sysfs_path = NULL;
@@ -118,11 +118,11 @@ fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboo
 	sysfs_path =
 	    fu_temporary_directory_build(tmpdir, "sys", "devices", "virtual", "mtd", "mtd0", NULL);
 	g_assert_cmpint(g_mkdir_with_parents(sysfs_path, 0700), ==, 0);
-	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "flags", "0x400");
+	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "flags", flags);
 	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "name", "BIOS");
 	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "type", "nor");
 	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "size", "0x100000");
-	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "erasesize", "0x1000");
+	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "erasesize", erasesize);
 
 	device =
 	    g_object_new(FU_TYPE_MTD_DEVICE, "context", self->ctx, "backend-id", sysfs_path, NULL);
@@ -132,6 +132,13 @@ fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboo
 	ret = fu_device_probe(device, &error);
 	g_assert_no_error(error);
 	g_assert_true(ret);
+	return FU_MTD_DEVICE(g_steal_pointer(&device));
+}
+
+static FuMtdDevice *
+fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboolean locked)
+{
+	g_autoptr(FuDevice) device = FU_DEVICE(fu_test_mtd_device_new(self, "0x400", "0x1000"));
 
 	fu_device_add_flag(device, FWUPD_DEVICE_FLAG_EMULATED);
 	if (add_event)
@@ -228,6 +235,118 @@ fu_test_mtd_ifd_device_probe_bios_ro_func(gconstpointer user_data)
 	g_assert_cmpstr(fu_device_get_name(FU_DEVICE(device)), ==, "BIOS");
 	g_assert_true(fu_device_has_flag(FU_DEVICE(device), FWUPD_DEVICE_FLAG_CAN_VERIFY_IMAGE));
 	g_assert_false(fu_device_has_flag(FU_DEVICE(device), FWUPD_DEVICE_FLAG_UPDATABLE));
+}
+
+static void
+fu_test_mtd_ifd_device_erasesize_func(gconstpointer user_data)
+{
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
+	FuTest *self = (FuTest *)user_data;
+	const guint8 buf[0x3000] = {0x0};
+	const struct {
+		const gchar *flags;
+		gsize region_addr;
+		gsize region_size;
+		gsize size;
+		gboolean updatable;
+		gboolean accepted;
+	} items[] = {
+	    {"0x400", 0x2000, 0x2000, 0x2000, TRUE, TRUE},
+	    {"0x400", 0x2000, 0x2000, 0x1000, TRUE, TRUE},   /* image is shorter than the region */
+	    {"0x400", 0x2000, 0x3000, 0x2000, TRUE, TRUE},   /* last block is shared, not used */
+	    {"0x400", 0x2000, 0x3000, 0x3000, TRUE, FALSE},  /* last block is shared */
+	    {"0x400", 0x0, 0x1000, 0x1000, FALSE, FALSE},    /* only block is shared */
+	    {"0x400", 0x1000, 0x3000, 0x1000, FALSE, FALSE}, /* first block is shared */
+	    {"0x1c00", 0x1000, 0x1000, 0x1000, TRUE, TRUE},  /* MTD_CAP_RAM, so no erase needed */
+	};
+
+	for (guint i = 0; i < G_N_ELEMENTS(items); i++) {
+		gboolean ret;
+		g_autofree gchar *read_id = NULL;
+		g_autoptr(FuDeviceEvent) event_read = NULL;
+		g_autoptr(FuFirmware) firmware = NULL;
+		g_autoptr(FuIfdImage) img = FU_IFD_IMAGE(fu_ifd_image_new());
+		g_autoptr(FuInputStream) stream = NULL;
+		g_autoptr(FuMtdDevice) proxy =
+		    fu_test_mtd_device_new(self, items[i].flags, "0x2000");
+		g_autoptr(FuMtdIfdDevice) device = NULL;
+		g_autoptr(FuProgress) progress = fu_progress_new(NULL);
+		g_autoptr(GBytes) blob = g_bytes_new_static(buf, items[i].size);
+		g_autoptr(GError) error = NULL;
+
+		fu_device_add_flag(FU_DEVICE(proxy), FWUPD_DEVICE_FLAG_EMULATED);
+		fu_device_add_private_flag(FU_DEVICE(proxy),
+					   FU_DEVICE_PRIVATE_FLAG_STRICT_EMULATION_ORDER);
+		fu_firmware_set_idx(FU_FIRMWARE(img), FU_IFD_REGION_BIOS);
+		fu_firmware_set_addr(FU_FIRMWARE(img), items[i].region_addr);
+		fu_firmware_set_size(FU_FIRMWARE(img), items[i].region_size);
+		fu_ifd_image_set_access(img,
+					FU_IFD_REGION_BIOS,
+					FU_IFD_ACCESS_READ | FU_IFD_ACCESS_WRITE);
+		device = fu_mtd_ifd_device_new(FU_DEVICE(proxy), img);
+		ret = fu_device_probe(FU_DEVICE(device), &error);
+		g_assert_no_error(error);
+		g_assert_true(ret);
+		g_assert_true(fu_device_has_flag(device, FWUPD_DEVICE_FLAG_CAN_VERIFY_IMAGE));
+		g_assert_cmpint(fu_device_has_flag(device, FWUPD_DEVICE_FLAG_UPDATABLE),
+				==,
+				items[i].updatable);
+		g_assert_cmpint(fu_device_has_flag(device, FWUPD_DEVICE_FLAG_UPDATABLE_HIDDEN),
+				==,
+				!items[i].updatable);
+
+		stream = FWUPD_INPUT_STREAM(fwupd_memory_input_stream_new_from_bytes(blob));
+		firmware = fu_device_prepare_firmware(FU_DEVICE(device),
+						      stream,
+						      progress,
+						      FU_FIRMWARE_PARSE_FLAG_CACHE_STREAM,
+						      &error);
+		if (!items[i].accepted) {
+			g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_NOT_SUPPORTED);
+			g_assert_null(firmware);
+			continue;
+		}
+		g_assert_no_error(error);
+		g_assert_nonnull(firmware);
+
+		/* nothing but the first block of the region can be erased */
+		if (fu_mtd_device_get_erasesize(proxy) > 0) {
+			struct erase_info_user erase = {.start = items[i].region_addr,
+							.length = 0x2000};
+			g_autofree gchar *erase_data = NULL;
+			g_autofree gchar *erase_id = NULL;
+			g_autoptr(FuDeviceEvent) event_erase = NULL;
+
+			erase_data = fu_base64_encode((const guint8 *)&erase, sizeof(erase));
+			erase_id = g_strdup_printf("Ioctl:Request=0x%04x,Data=%s,Length=0x%x",
+						   (guint)MEMERASE,
+						   erase_data,
+						   (guint)sizeof(erase));
+			event_erase = fu_device_event_new(erase_id);
+			fu_device_event_set_data(event_erase,
+						 "DataOut",
+						 (const guint8 *)&erase,
+						 sizeof(erase));
+			fu_device_add_event(FU_DEVICE(proxy), event_erase);
+		}
+		read_id = g_strdup_printf("Pread:Port=0x%zx,Length=0x%zx",
+					  items[i].region_addr,
+					  items[i].size);
+		event_read = fu_device_event_new(read_id);
+		fu_device_event_set_bytes(event_read, "Data", blob);
+		fu_device_add_event(FU_DEVICE(proxy), event_read);
+		fu_progress_reset(progress);
+		ret = fu_device_write_firmware(FU_DEVICE(device),
+					       firmware,
+					       progress,
+					       FWUPD_INSTALL_FLAG_NONE,
+					       &error);
+		g_assert_no_error(error);
+		g_assert_true(ret);
+	}
+#endif
 }
 
 static void
@@ -744,6 +863,9 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/ifd-device/probe/bios-ro",
 			     self,
 			     fu_test_mtd_ifd_device_probe_bios_ro_func);
+	g_test_add_data_func("/mtd/ifd-device/erasesize",
+			     self,
+			     fu_test_mtd_ifd_device_erasesize_func);
 	g_test_add_data_func("/mtd/ifd-device/security-attrs/locked",
 			     self,
 			     fu_test_mtd_ifd_device_security_attrs_locked_func);
