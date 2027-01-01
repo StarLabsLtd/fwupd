@@ -18,7 +18,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import gi
-from rich.markup import escape
 from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
@@ -188,9 +187,11 @@ class SettingEditor(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Label(self.setting.name, classes="editor-title")
+            yield Label(Text(self.setting.name), classes="editor-title")
             if self.setting.kind == Fwupd.BiosSettingKind.ENUMERATION:
-                options = [(value, value) for value in self.setting.possible_values]
+                options = [
+                    (Text(value), value) for value in self.setting.possible_values
+                ]
                 if self.value and self.value in self.setting.possible_values:
                     yield Select(
                         options,
@@ -268,7 +269,7 @@ class ConfirmAction(ModalScreen):
     def compose(self) -> ComposeResult:
         with Vertical():
             yield Label(self.dialog_title, classes="dialog-title")
-            yield Static(self.message)
+            yield Static(Text(self.message))
             with Horizontal():
                 # TRANSLATORS: button to cancel the confirmation dialog
                 yield Button(_("Cancel"), id="confirm-cancel")
@@ -369,6 +370,16 @@ def format_duration(seconds: int) -> str:
         return _("{seconds} seconds").format(seconds=seconds)
     # TRANSLATORS: a duration in minutes
     return _("{minutes} minutes").format(minutes=max(1, round(seconds / 60)))
+
+
+def format_field(label: str, value: str | Text) -> Text:
+    """Format a value with a bold label."""
+    return Text.assemble((f"{label}:", "bold"), " ", value)
+
+
+def join_lines(lines: list[str | Text]) -> Text:
+    """Join lines as Text, because Textual reads markup in a plain string."""
+    return Text("\n").join(Text.assemble(line) for line in lines)
 
 
 SECURITY_RESULTS = {
@@ -822,9 +833,10 @@ class FwupdTui(App):
                 load_settings(self.client), key=lambda item: (item.parent, item.name)
             )
         except GLib.Error as error:
+            # TRANSLATORS: error message when BIOS settings cannot be read
+            message = _("Failed to load BIOS settings: {error}")
             self.query_one("#status", Static).update(
-                # TRANSLATORS: error message when BIOS settings cannot be read
-                _("Failed to load BIOS settings: {error}").format(error=error.message)
+                Text(message.format(error=error.message))
             )
             return
         self.settings_loaded = True
@@ -871,17 +883,17 @@ class FwupdTui(App):
             return
         setting = self.settings_by_key[key]
         pending = self.pending.get(key)
-        lines = [f"[b]{escape(setting.name)}[/b]"]
+        lines = [Text(setting.name, "bold")]
         if setting.parent:
-            lines.append(escape(setting.parent.replace("/", " / ")))
+            lines.append(setting.parent.replace("/", " / "))
         if setting.description:
-            lines.extend(("", escape(setting.description)))
+            lines.extend(("", setting.description))
         if setting.write_only:
             lines.extend(
                 (
                     "",
                     # TRANSLATORS: dialog text shown when a setting's current value cannot be read
-                    f"[dim]{escape(_('This setting is write-only.'))}[/dim]",
+                    Text(_("This setting is write-only."), "dim"),
                 )
             )
         else:
@@ -889,18 +901,18 @@ class FwupdTui(App):
                 (
                     "",
                     # TRANSLATORS: field label for the setting's current value
-                    f"[b]{escape(_('Current value'))}:[/b] {escape(setting.current_value)}",
+                    format_field(_("Current value"), setting.current_value),
                 )
             )
         if pending is not None:
             lines.append(
                 # TRANSLATORS: field label for a not-yet-applied setting value
-                f"[b]{escape(_('Pending value'))}:[/b] [yellow]{escape(pending)}[/yellow]"
+                format_field(_("Pending value"), Text(pending, "yellow"))
             )
         if setting.kind == Fwupd.BiosSettingKind.ENUMERATION:
             # TRANSLATORS: heading for the list of values a setting accepts
-            lines.extend(("", f"[b]{escape(_('Available values'))}[/b]"))
-            lines.extend(f" • {escape(value)}" for value in setting.possible_values)
+            lines.extend(("", Text(_("Available values"), "bold")))
+            lines.extend(f" • {value}" for value in setting.possible_values)
         elif setting.kind == Fwupd.BiosSettingKind.INTEGER:
             lines.append(
                 # TRANSLATORS: dialog text describing the allowed integer range
@@ -919,8 +931,8 @@ class FwupdTui(App):
             )
         if setting.read_only:
             # TRANSLATORS: dialog text shown when a setting cannot be changed
-            lines.extend(("", f"[dim]{escape(_('This setting is read-only.'))}[/dim]"))
-        details.update("\n".join(lines))
+            lines.extend(("", Text(_("This setting is read-only."), "dim")))
+        details.update(join_lines(lines))
         self.set_button_available(edit, not setting.read_only)
 
     def edit_complete(self, value: str | None) -> None:
@@ -955,9 +967,10 @@ class FwupdTui(App):
         try:
             self.client.modify_bios_setting(dict(self.pending))
         except GLib.Error as error:
+            # TRANSLATORS: error message when BIOS settings cannot be changed
+            message = _("Failed to modify BIOS settings: {error}")
             self.query_one("#status", Static).update(
-                # TRANSLATORS: error message when BIOS settings cannot be changed
-                _("Failed to modify BIOS settings: {error}").format(error=error.message)
+                Text(message.format(error=error.message))
             )
             return
         self.pending.clear()
@@ -989,9 +1002,10 @@ class FwupdTui(App):
         try:
             devices = list(self.client.get_devices() or [])
         except GLib.Error as error:
+            # TRANSLATORS: error message when the device list cannot be read
+            message = _("Failed to load devices: {error}")
             self.query_one("#device-status", Static).update(
-                # TRANSLATORS: error message when the device list cannot be read
-                _("Failed to load devices: {error}").format(error=error.message)
+                Text(message.format(error=error.message))
             )
             return
         for device in devices:
@@ -1151,7 +1165,7 @@ class FwupdTui(App):
             return
         device = self.devices[device_id]
         # TRANSLATORS: fallback name shown when a device has no name
-        lines = [f"[b]{escape(device.get_name() or _('Unnamed device'))}[/b]"]
+        lines = [Text(device.get_name() or _("Unnamed device"), "bold")]
         fields = (
             # TRANSLATORS: device field label: firmware version
             (_("Version"), device.get_version()),
@@ -1177,7 +1191,7 @@ class FwupdTui(App):
         )
         for label, value in fields:
             if value:
-                lines.append(f"[b]{escape(label)}:[/b] {escape(str(value))}")
+                lines.append(format_field(label, str(value)))
         for label, values in (
             # TRANSLATORS: heading for the list of device checksums
             (_("Checksums"), list(device.get_checksums() or [])),
@@ -1191,9 +1205,9 @@ class FwupdTui(App):
             (_("Flags"), self.device_flag_names(device)),
         ):
             if values:
-                lines.extend(("", f"[b]{escape(label)}[/b]"))
-                lines.extend(f" • {escape(str(value))}" for value in values)
-        self.query_one("#device-details", Static).update("\n".join(lines))
+                lines.extend(("", Text(label, "bold")))
+                lines.extend(f" • {value}" for value in values)
+        self.query_one("#device-details", Static).update(join_lines(lines))
         self.set_button_available(
             self.query_one("#device-unlock", Button),
             device.has_flag(Fwupd.DeviceFlags.LOCKED),
@@ -1266,9 +1280,9 @@ class FwupdTui(App):
         release = self.releases[key]
         action = self.set_release_action(key)
         # TRANSLATORS: fallback title shown when a release has no name
-        title = escape(release.get_name() or device.get_name() or _("Firmware"))
-        version = escape(release.get_version() or "")
-        lines = [f"[b]{title} {version}[/b]"]
+        title = release.get_name() or device.get_name() or _("Firmware")
+        version = release.get_version() or ""
+        lines = [Text(f"{title} {version}", "bold")]
         fields = (
             # TRANSLATORS: release field label: the action to perform
             (_("Action"), action),
@@ -1289,10 +1303,10 @@ class FwupdTui(App):
         )
         for label, value in fields:
             if value:
-                lines.append(f"[b]{escape(label)}:[/b] {escape(str(value))}")
+                lines.append(format_field(label, str(value)))
         description = xml_to_text(release.get_description())
         if description:
-            lines.extend(("", escape(description)))
+            lines.extend(("", description))
         for label, values in (
             # TRANSLATORS: heading for the list of known release issues
             (_("Issues"), list(release.get_issues() or [])),
@@ -1300,9 +1314,9 @@ class FwupdTui(App):
             (_("Checksums"), list(release.get_checksums() or [])),
         ):
             if values:
-                lines.extend(("", f"[b]{escape(label)}[/b]"))
-                lines.extend(f" • {escape(str(value))}" for value in values)
-        self.query_one("#device-details", Static).update("\n".join(lines))
+                lines.extend(("", Text(label, "bold")))
+                lines.extend(f" • {value}" for value in values)
+        self.query_one("#device-details", Static).update(join_lines(lines))
 
     def set_release_action(self, key: str) -> str:
         self.current_release_key = key
@@ -1371,7 +1385,9 @@ class FwupdTui(App):
         self.push_screen(ConfirmAction(action, message, action), complete)
 
     def device_error(self, prefix: str, error: GLib.Error) -> None:
-        self.query_one("#device-status", Static).update(f"{prefix}: {error.message}")
+        self.query_one("#device-status", Static).update(
+            Text(f"{prefix}: {error.message}")
+        )
 
     def run_device_operation(
         self,
@@ -1393,7 +1409,7 @@ class FwupdTui(App):
             try:
                 operation()
             except GLib.Error as error:
-                self.call_from_thread(status.update, f"{title}: {error.message}")
+                self.call_from_thread(status.update, Text(f"{title}: {error.message}"))
                 return
             self.call_from_thread(complete, success)
 
@@ -1524,11 +1540,10 @@ class FwupdTui(App):
         try:
             attrs = list(self.client.get_host_security_attrs() or [])
         except GLib.Error as error:
+            # TRANSLATORS: error message when security attributes cannot be read
+            message = _("Failed to load security attributes: {error}")
             self.query_one("#security-status", Static).update(
-                # TRANSLATORS: error message when security attributes cannot be read
-                _("Failed to load security attributes: {error}").format(
-                    error=error.message
-                )
+                Text(message.format(error=error.message))
             )
             return
         groups = {}
@@ -1554,7 +1569,7 @@ class FwupdTui(App):
         host_id = self.client.get_host_security_id() or _("Unavailable")
         self.query_one("#security-summary", Static).update(
             # TRANSLATORS: field label for the host security ID (HSI)
-            f"[b]{escape(_('Host Security ID'))}:[/b] {escape(host_id)}"
+            format_field(_("Host Security ID"), host_id)
         )
         self.query_one("#security-status", Static).update(
             # TRANSLATORS: status message showing the number of attributes
@@ -1564,7 +1579,7 @@ class FwupdTui(App):
 
     def load_security_events(self) -> None:
         # TRANSLATORS: heading for the list of recent security events
-        lines = [f"[b]{escape(_('Recent Security Events'))}[/b]"]
+        lines = [Text(_("Recent Security Events"), "bold")]
         try:
             events = list(self.client.get_host_security_events(10) or [])
         except GLib.Error:
@@ -1601,12 +1616,12 @@ class FwupdTui(App):
                 issues.append(f"{device_name}: {issue}")
         if issues:
             # TRANSLATORS: heading for the list of per-device security issues
-            lines.extend(("", f"[b]{escape(_('Device Security Issues'))}[/b]"))
-            lines.extend(f" • {escape(issue)}" for issue in issues)
+            lines.extend(("", Text(_("Device Security Issues"), "bold")))
+            lines.extend(f" • {issue}" for issue in issues)
         if len(lines) == 1:
             # TRANSLATORS: shown when there are no recent security events
             lines.append(_("No recent security events"))
-        self.query_one("#security-events", Static).update("\n".join(lines))
+        self.query_one("#security-events", Static).update(join_lines(lines))
 
     def show_security_attr(self, key: str | None) -> None:
         details = self.query_one("#security-details", Static)
@@ -1618,9 +1633,9 @@ class FwupdTui(App):
         # TRANSLATORS: fallback name for a security attribute with no name
         name = attr.get_name() or attr.get_appstream_id() or _("Security attribute")
         lines = [
-            f"[b]{escape(_(name))}[/b]",
+            Text(_(name), "bold"),
             # TRANSLATORS: field label for a security attribute's result
-            f"[b]{escape(_('Result'))}:[/b] {escape(self.security_result(attr))}",
+            format_field(_("Result"), self.security_result(attr)),
         ]
         level = SECURITY_LEVELS.get(attr.get_level())
         fields = (
@@ -1643,10 +1658,10 @@ class FwupdTui(App):
         )
         for label, value in fields:
             if value:
-                lines.append(f"[b]{escape(label)}:[/b] {escape(str(value))}")
+                lines.append(format_field(label, str(value)))
         description = attr.get_description()
         if description:
-            lines.extend(("", escape(_(description))))
+            lines.extend(("", _(description)))
         actions = []
         if attr.has_flag(Fwupd.SecurityAttrFlags.ACTION_CONFIG_FW):
             # TRANSLATORS: suggested action to fix a security issue
@@ -1659,9 +1674,9 @@ class FwupdTui(App):
             actions.append(_("Contact the hardware vendor"))
         if actions:
             # TRANSLATORS: heading for the list of suggested actions
-            lines.extend(("", f"[b]{escape(_('Suggested Actions'))}[/b]"))
-            lines.extend(f" • {escape(action)}" for action in actions)
-        details.update("\n".join(lines))
+            lines.extend(("", Text(_("Suggested Actions"), "bold")))
+            lines.extend(f" • {action}" for action in actions)
+        details.update(join_lines(lines))
 
     # Events ----------------------------------------------------------------
 
