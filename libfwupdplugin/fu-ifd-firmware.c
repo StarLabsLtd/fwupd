@@ -201,6 +201,8 @@ fu_ifd_firmware_region_to_access(FuIfdRegion region, guint32 flash_master, gbool
 	} else if (region == FU_IFD_REGION_PLATFORM) {
 		bit_r = 20;
 		bit_w = 28;
+	} else {
+		return FU_IFD_ACCESS_NONE;
 	}
 	return ((flash_master >> bit_r) & 0b1 ? FU_IFD_ACCESS_READ : FU_IFD_ACCESS_NONE) |
 	       ((flash_master >> bit_w) & 0b1 ? FU_IFD_ACCESS_WRITE : FU_IFD_ACCESS_NONE);
@@ -241,9 +243,13 @@ fu_ifd_firmware_parse(FuFirmware *firmware,
 	if (st_fdbar == NULL)
 		return FALSE;
 	priv->descriptor_map0 = fu_struct_ifd_fdbar_get_descriptor_map0(st_fdbar);
+
+	/* before Skylake this is the index of the last region, and zero from then on */
 	priv->num_regions = (priv->descriptor_map0 >> 24) & 0b111;
 	if (priv->num_regions == 0)
 		priv->num_regions = 10;
+	else
+		priv->num_regions++;
 
 	/*
 	 * Choose master layout based on number of regions parsed from the descriptor:
@@ -306,10 +312,19 @@ fu_ifd_firmware_parse(FuFirmware *firmware,
 		g_autoptr(FuFirmware) img = NULL;
 		g_autoptr(FuInputStream) partial_stream = NULL;
 
+		/* unused if zero, except for the descriptor which really is at 0x0 */
+		if (priv->flash_descriptor_regs[i] == 0x0 && i != FU_IFD_REGION_DESC)
+			continue;
+
 		/* invalid - check before subtraction */
 		if (freg_base > freg_limt)
 			continue;
 		freg_size = (freg_limt - freg_base) + 1;
+
+		/* the last region can be outside of the MTD device, e.g. on a second flash chip */
+		if (!priv->new_layout && i + 1 == priv->num_regions && freg_limt > streamsz &&
+		    (flags & FU_FIRMWARE_PARSE_FLAG_ONLY_PARTITION_LAYOUT))
+			continue;
 
 		/* create image */
 		g_debug("freg %s 0x%04x -> 0x%04x", freg_str, freg_base, freg_limt);

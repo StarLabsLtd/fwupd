@@ -11,6 +11,7 @@
 #include "fwupd-test.h"
 
 #include "fu-context-private.h"
+#include "fu-ifd-struct.h"
 #include "fu-ifwi-struct.h"
 
 static void
@@ -823,6 +824,66 @@ fu_firmware_dfu_func(void)
 }
 
 static void
+fu_firmware_ifd_num_regions_func(void)
+{
+	gboolean ret;
+	g_autoptr(FuFirmware) firmware = fu_ifd_firmware_new();
+	g_autoptr(FuFirmware) firmware_chip0 = fu_ifd_firmware_new();
+	g_autoptr(FuFirmware) firmware_file = fu_ifd_firmware_new();
+	g_autoptr(FuFirmware) img = NULL;
+	g_autoptr(FuStructIfdFdbar) st = fu_struct_ifd_fdbar_new();
+	g_autoptr(GBytes) blob = NULL;
+	g_autoptr(GBytes) blob_chip0 = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GPtrArray) imgs = NULL;
+
+	/* before Skylake the top byte is the index of the last region, here devexp */
+	fu_struct_ifd_fdbar_set_descriptor_map0(st, 0x05040000);
+	fu_byte_array_set_size(st->buf, 0x3000, 0x0);
+
+	/* the unused registers are zero */
+	fu_memwrite_uint32(st->buf->data + 0x54, 0x00020001, G_LITTLE_ENDIAN);
+
+	blob = g_bytes_new(st->buf->data, st->buf->len);
+	ret = fu_firmware_parse_bytes(firmware,
+				      blob,
+				      0x0,
+				      FU_FIRMWARE_PARSE_FLAG_ONLY_PARTITION_LAYOUT,
+				      &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+	imgs = fu_firmware_get_images(firmware);
+	g_assert_cmpint(imgs->len, ==, 2);
+	img = fu_firmware_get_image_by_id(firmware, "devexp", &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(img);
+
+	/* FLMSTR1 is 0xFFFFFFFF here, but has no bits for this region */
+	g_assert_cmpint(fu_ifd_image_get_access(FU_IFD_IMAGE(img), FU_IFD_REGION_BIOS),
+			==,
+			FU_IFD_ACCESS_NONE);
+
+	/* the region ends on a second flash chip */
+	blob_chip0 = g_bytes_new_from_bytes(blob, 0x0, 0x2000);
+	ret = fu_firmware_parse_bytes(firmware_chip0,
+				      blob_chip0,
+				      0x0,
+				      FU_FIRMWARE_PARSE_FLAG_ONLY_PARTITION_LAYOUT,
+				      &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+
+	/* a file must have all of it */
+	ret = fu_firmware_parse_bytes(firmware_file,
+				      blob_chip0,
+				      0x0,
+				      FU_FIRMWARE_PARSE_FLAG_NONE,
+				      &error);
+	g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_INVALID_DATA);
+	g_assert_false(ret);
+}
+
+static void
 fu_firmware_ifwi_cpd_func(void)
 {
 	g_autofree gchar *filename = NULL;
@@ -1614,6 +1675,7 @@ main(int argc, char **argv)
 	g_test_add_func("/fwupd/firmware/fit", fu_firmware_fit_func);
 	g_test_add_func("/fwupd/firmware/fit/external", fu_firmware_fit_external_func);
 	g_test_add_func("/fwupd/firmware/fit/no-compatible", fu_firmware_fit_no_compatible_func);
+	g_test_add_func("/fwupd/firmware/ifd-num-regions", fu_firmware_ifd_num_regions_func);
 	g_test_add_func("/fwupd/firmware/ifwi-cpd", fu_firmware_ifwi_cpd_func);
 	g_test_add_func("/fwupd/firmware/ifwi-cpd-manifest-overflow",
 			fu_firmware_ifwi_cpd_manifest_overflow_func);
