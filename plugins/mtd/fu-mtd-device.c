@@ -285,6 +285,26 @@ fu_mtd_device_is_read_only(FuMtdDevice *self)
 	       !fu_device_has_flag(self, FWUPD_DEVICE_FLAG_UPDATABLE_HIDDEN);
 }
 
+/* some chips have more regions than we parse, so these also have to cover the whole flash --
+ * in any order, as they are not sorted and can overlap */
+static gboolean
+fu_mtd_device_is_ifd_writable(FuFirmware *ifd)
+{
+	guint64 end = 0;
+	g_autoptr(GPtrArray) imgs = fu_firmware_get_images(ifd);
+
+	for (guint i = 0; i < imgs->len * imgs->len; i++) {
+		FuFirmware *img = g_ptr_array_index(imgs, i % imgs->len);
+		FuIfdAccess access = fu_ifd_image_get_access(FU_IFD_IMAGE(img), FU_IFD_REGION_BIOS);
+
+		if ((access & FU_IFD_ACCESS_WRITE) == 0)
+			return FALSE;
+		if (fu_firmware_get_addr(img) <= end)
+			end = MAX(end, fu_firmware_get_addr(img) + fu_firmware_get_size(img));
+	}
+	return end >= fu_firmware_get_size(ifd);
+}
+
 static gboolean
 fu_mtd_device_metadata_load_ifd(FuMtdDevice *self, FuInputStream *stream, GError **error)
 {
@@ -319,6 +339,17 @@ fu_mtd_device_metadata_load_ifd(FuMtdDevice *self, FuInputStream *stream, GError
 		    fu_device_has_flag(child, FWUPD_DEVICE_FLAG_UPDATABLE))
 			fu_device_inhibit(FU_DEVICE(child), "read-only", "MTD device is read-only");
 		fu_device_add_child(FU_DEVICE(self), FU_DEVICE(child));
+	}
+
+	/* the whole image includes every region, but some can still be updated on their own */
+	if (!fu_mtd_device_is_read_only(self) && !fu_mtd_device_is_ifd_writable(firmware)) {
+		fu_device_remove_private_flag(FU_DEVICE(self),
+					      FU_DEVICE_PRIVATE_FLAG_INHIBIT_CHILDREN);
+		fu_device_inhibit(FU_DEVICE(self),
+				  "read-only",
+				  "Not all of the flash is known to be writable");
+		fu_device_add_private_flag(FU_DEVICE(self),
+					   FU_DEVICE_PRIVATE_FLAG_INHIBIT_CHILDREN);
 	}
 
 	/* also allow uSWID SBOMs, but only if specified */
@@ -461,6 +492,7 @@ fu_mtd_device_ensure_lockout_inhibit(FuMtdDevice *self)
 		fu_device_remove_private_flag(FU_DEVICE(self),
 					      FU_DEVICE_PRIVATE_FLAG_INHIBIT_CHILDREN);
 		fu_device_add_problem(FU_DEVICE(self), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
+		fu_device_uninhibit(FU_DEVICE(self), "read-only");
 		fu_device_add_private_flag(FU_DEVICE(self),
 					   FU_DEVICE_PRIVATE_FLAG_INHIBIT_CHILDREN);
 		fu_mtd_device_lock_region(self, "bios");
