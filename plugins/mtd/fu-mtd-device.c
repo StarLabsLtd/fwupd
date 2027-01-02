@@ -613,6 +613,7 @@ static gboolean
 fu_mtd_device_ensure_intel_spi(FuMtdDevice *self, GError **error)
 {
 	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
+	g_autoptr(FuDevice) controller = NULL;
 	g_autoptr(FuDevice) pci_parent = NULL;
 	struct {
 		const gchar *basename;
@@ -634,9 +635,14 @@ fu_mtd_device_ensure_intel_spi(FuMtdDevice *self, GError **error)
 			    fu_device_get_vendor(pci_parent));
 		return FALSE;
 	}
+
+	/* on some chips the SPI controller is a platform device below the LPC bridge */
+	controller = fu_device_get_backend_parent_with_subsystem(FU_DEVICE(self), "platform", NULL);
+	if (controller == NULL)
+		controller = g_object_ref(pci_parent);
 	for (guint i = 0; i < G_N_ELEMENTS(map); i++) {
 		g_autofree gchar *value = NULL;
-		value = fu_udev_device_read_sysfs(FU_UDEV_DEVICE(pci_parent),
+		value = fu_udev_device_read_sysfs(FU_UDEV_DEVICE(controller),
 						  map[i].basename,
 						  100,
 						  error);
@@ -679,17 +685,14 @@ fu_mtd_device_setup(FuDevice *device, GError **error)
 		g_debug("truncating metadata size to 0x%x", (guint)priv->metadata_size);
 	}
 
-	/* nothing to do */
-	if (fu_device_get_firmware_gtype(device) == G_TYPE_INVALID)
-		return TRUE;
-	if (!fu_mtd_device_metadata_load_versions(self, &error_local)) {
+	/* a device without a version can still be locked */
+	if (fu_device_get_firmware_gtype(device) == G_TYPE_INVALID) {
+		g_debug("no firmware GType set");
+	} else if (!fu_mtd_device_metadata_load_versions(self, &error_local)) {
 		g_debug("no version metadata found: %s", error_local->message);
-		return TRUE;
-	}
-
-	/* no version was found */
-	if (fu_device_get_version(device) == NULL &&
-	    fu_device_has_private_flag(device, FU_MTD_DEVICE_FLAG_SMBIOS_VERSION_FALLBACK)) {
+	} else if (fu_device_get_version(device) == NULL &&
+		   fu_device_has_private_flag(device, FU_MTD_DEVICE_FLAG_SMBIOS_VERSION_FALLBACK)) {
+		/* no version was found */
 		if (!fu_mtd_device_ensure_version_smbios_fallback(self, error))
 			return FALSE;
 	}
