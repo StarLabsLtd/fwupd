@@ -665,7 +665,7 @@ fu_test_mtd_device_intel_spi_read_only_func(gconstpointer user_data)
 	g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
 
 	/* the kernel driver is read-only by default, whatever the hardware is set to */
-	device = fu_test_mtd_device_new_for_intel_spi(self, "0x0", 0x0, "1", "1", "1", 0x0);
+	device = fu_test_mtd_device_new_for_intel_spi(self, "0x0", 0x0, "0", "1", "1", 0x0);
 	g_assert_true(
 	    fu_device_has_problem(FU_DEVICE(device), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED));
 
@@ -697,7 +697,8 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 		gboolean me_updatable;
 		guint32 freg_me;
 	} data[] = {
-	    {"0x400", 0xFFFFFF00, "0", "0", "0", TRUE, TRUE, TRUE},
+	    /* FLOCKDN does not protect the flash */
+	    {"0x400", 0xFFFFFF00, "1", "0", "0", TRUE, TRUE, TRUE},
 	    /* the me region is read-only, but the others can still be updated */
 	    {"0x400", 0xFFBFFF00, "0", "0", "0", FALSE, TRUE, FALSE},
 	    /* 0x2000 is not in any of the regions */

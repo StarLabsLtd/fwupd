@@ -37,6 +37,10 @@ In the event the firmware has multiple child images then the device GUIDs are us
 
 The MTD device is erased in chunks, written and then read back to verify.
 
+On Intel hardware the kernel does not report every write-protected range, e.g. not one that crosses
+the border of a flash region, and none at all with the `ignore_protection_status` option of
+`spi_intel`. An update that reaches one fails there, with the blocks before it already erased.
+
 Although fwupd can read and write a raw image to the MTD partition there is no automatic way to
 get the *existing* version number. By providing the `GType` fwupd can read the MTD partition and
 discover additional metadata about the image. For instance, adding a quirk like:
