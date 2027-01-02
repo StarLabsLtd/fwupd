@@ -167,7 +167,8 @@ fu_test_mtd_device_new_for_intel_spi(FuTest *self,
 				     const gchar *bios_locked,
 				     const gchar *protected,
 				     guint32 freg_me,
-				     gboolean platform)
+				     gboolean platform,
+				     guint chip)
 {
 	gboolean ret;
 	g_autofree gchar *filename = NULL;
@@ -184,7 +185,8 @@ fu_test_mtd_device_new_for_intel_spi(FuTest *self,
 	device = fu_test_mtd_device_new(self, flags, "0x1000");
 	fu_device_add_flag(FU_DEVICE(device), FWUPD_DEVICE_FLAG_EMULATED);
 	fu_device_set_backend(FU_DEVICE(device), backend);
-	fu_device_set_firmware_gtype(FU_DEVICE(device), FU_TYPE_IFD_FIRMWARE);
+	if (chip != 2)
+		fu_device_set_firmware_gtype(FU_DEVICE(device), FU_TYPE_IFD_FIRMWARE);
 
 	/* a quirk can add a child that is not a region */
 	fu_device_add_child(FU_DEVICE(device), child);
@@ -568,7 +570,8 @@ fu_test_mtd_ifd_device_security_attrs_flockdn_func(gconstpointer user_data)
 							      data[i].bios_locked,
 							      "1",
 							      0x0,
-							      FALSE);
+							      FALSE,
+							      0);
 		child = fu_device_get_child_by_logical_id(FU_DEVICE(device), "desc", &error);
 		g_assert_no_error(error);
 		g_assert_nonnull(child);
@@ -673,7 +676,8 @@ fu_test_mtd_device_intel_spi_read_only_func(gconstpointer user_data)
 	g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
 
 	/* the kernel driver is read-only by default, whatever the hardware is set to */
-	device = fu_test_mtd_device_new_for_intel_spi(self, "0x0", 0x0, "0", "1", "1", 0x0, FALSE);
+	device =
+	    fu_test_mtd_device_new_for_intel_spi(self, "0x0", 0x0, "0", "1", "1", 0x0, FALSE, 0);
 	g_assert_true(
 	    fu_device_has_problem(FU_DEVICE(device), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED));
 
@@ -705,6 +709,7 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 		gboolean me_updatable;
 		guint32 freg_me;
 		gboolean platform;
+		guint chip;
 	} data[] = {
 	    /* FLOCKDN does not protect the flash */
 	    {"0x400", 0xFFFFFF00, "1", "0", "0", TRUE, TRUE, TRUE},
@@ -724,6 +729,10 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 	    {"0x0", 0xFFFFFF00, "0", "1", "0", FALSE, FALSE, FALSE},
 	    /* some chips have the files on a platform device */
 	    {"0x400", 0xFFFFFF00, "1", "1", "0", FALSE, FALSE, TRUE, 0x0, TRUE},
+	    /* the me region ends on the second of two flash chips, so the image is not parsed */
+	    {"0x400", 0xFFFFFF00, "0", "1", "0", FALSE, FALSE, FALSE, 0x00040002, FALSE, 1},
+	    /* the second one has no firmware GType, and is never read-only */
+	    {"0x400", 0xFFFFFF00, "1", "1", "1", FALSE, FALSE, FALSE, 0x0, FALSE, 2},
 	};
 	const gchar *bios_ids[] = {"bios", "bios2", "gbe"};
 
@@ -738,8 +747,17 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 							      data[i].bios_locked,
 							      data[i].protected,
 							      data[i].freg_me,
-							      data[i].platform);
+							      data[i].platform,
+							      data[i].chip);
 		fu_test_mtd_device_check_updatable(FU_DEVICE(device), data[i].device_updatable);
+
+		/* the regions are not known */
+		if (data[i].chip != 0) {
+			g_autoptr(FuDevice) desc =
+			    fu_device_get_child_by_logical_id(FU_DEVICE(device), "desc", NULL);
+			g_assert_null(desc);
+			continue;
+		}
 		for (guint j = 0; j < G_N_ELEMENTS(bios_ids); j++) {
 			g_autoptr(FuDevice) bios =
 			    fu_device_get_child_by_logical_id(FU_DEVICE(device), bios_ids[j], NULL);
