@@ -613,6 +613,7 @@ static gboolean
 fu_mtd_device_ensure_intel_spi(FuMtdDevice *self, GError **error)
 {
 	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
+	g_autoptr(FuDevice) controller = NULL;
 	g_autoptr(FuDevice) pci_parent = NULL;
 	struct {
 		const gchar *basename;
@@ -634,9 +635,14 @@ fu_mtd_device_ensure_intel_spi(FuMtdDevice *self, GError **error)
 			    fu_device_get_vendor(pci_parent));
 		return FALSE;
 	}
+
+	/* on some chips the SPI controller is a platform device below the LPC bridge */
+	controller = fu_device_get_backend_parent_with_subsystem(FU_DEVICE(self), "platform", NULL);
+	if (controller == NULL)
+		controller = g_object_ref(pci_parent);
 	for (guint i = 0; i < G_N_ELEMENTS(map); i++) {
 		g_autofree gchar *value = NULL;
-		value = fu_udev_device_read_sysfs(FU_UDEV_DEVICE(pci_parent),
+		value = fu_udev_device_read_sysfs(FU_UDEV_DEVICE(controller),
 						  map[i].basename,
 						  100,
 						  error);

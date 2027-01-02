@@ -166,7 +166,8 @@ fu_test_mtd_device_new_for_intel_spi(FuTest *self,
 				     const gchar *locked,
 				     const gchar *bios_locked,
 				     const gchar *protected,
-				     guint32 freg_me)
+				     guint32 freg_me,
+				     gboolean platform)
 {
 	gboolean ret;
 	g_autofree gchar *filename = NULL;
@@ -206,10 +207,16 @@ fu_test_mtd_device_new_for_intel_spi(FuTest *self,
 	fu_device_event_set_data(event_firmware, "Data", buf->data, buf->len);
 	fu_device_add_event(FU_DEVICE(device), event_firmware);
 
-	/* emulate the PCI parent */
-	fu_device_event_set_str(event_parent, "GType", "FuUdevDevice");
+	/* emulate the PCI parent, which does not have the files if there is a platform device */
+	fu_device_event_set_str(event_parent, "GType", platform ? "FuDevice" : "FuUdevDevice");
 	fu_device_event_set_i64(event_parent, "Vid", FU_PCI_VENDOR_ID_INTEL);
 	fu_device_add_event(FU_DEVICE(device), event_parent);
+	if (platform) {
+		g_autoptr(FuDeviceEvent) event_platform =
+		    fu_device_event_new("GetBackendParent:Subsystem=platform");
+		fu_device_event_set_str(event_platform, "GType", "FuUdevDevice");
+		fu_device_add_event(FU_DEVICE(device), event_platform);
+	}
 	fu_test_mtd_device_add_sysfs_event(device, "intel_spi_locked", locked);
 	fu_test_mtd_device_add_sysfs_event(device, "intel_spi_bios_locked", bios_locked);
 	fu_test_mtd_device_add_sysfs_event(device, "intel_spi_protected", protected);
@@ -560,7 +567,8 @@ fu_test_mtd_ifd_device_security_attrs_flockdn_func(gconstpointer user_data)
 							      data[i].locked,
 							      data[i].bios_locked,
 							      "1",
-							      0x0);
+							      0x0,
+							      FALSE);
 		child = fu_device_get_child_by_logical_id(FU_DEVICE(device), "desc", &error);
 		g_assert_no_error(error);
 		g_assert_nonnull(child);
@@ -665,7 +673,7 @@ fu_test_mtd_device_intel_spi_read_only_func(gconstpointer user_data)
 	g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
 
 	/* the kernel driver is read-only by default, whatever the hardware is set to */
-	device = fu_test_mtd_device_new_for_intel_spi(self, "0x0", 0x0, "0", "1", "1", 0x0);
+	device = fu_test_mtd_device_new_for_intel_spi(self, "0x0", 0x0, "0", "1", "1", 0x0, FALSE);
 	g_assert_true(
 	    fu_device_has_problem(FU_DEVICE(device), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED));
 
@@ -696,6 +704,7 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 		gboolean bios_updatable;
 		gboolean me_updatable;
 		guint32 freg_me;
+		gboolean platform;
 	} data[] = {
 	    /* FLOCKDN does not protect the flash */
 	    {"0x400", 0xFFFFFF00, "1", "0", "0", TRUE, TRUE, TRUE},
@@ -713,6 +722,8 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 	    {"0x400", 0xFFEFFF00, "0", "1", "0", FALSE, FALSE, TRUE},
 	    /* the image could not be updated either way */
 	    {"0x0", 0xFFFFFF00, "0", "1", "0", FALSE, FALSE, FALSE},
+	    /* some chips have the files on a platform device */
+	    {"0x400", 0xFFFFFF00, "1", "1", "0", FALSE, FALSE, TRUE, 0x0, TRUE},
 	};
 	const gchar *bios_ids[] = {"bios", "bios2", "gbe"};
 
@@ -726,7 +737,8 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 							      data[i].locked,
 							      data[i].bios_locked,
 							      data[i].protected,
-							      data[i].freg_me);
+							      data[i].freg_me,
+							      data[i].platform);
 		fu_test_mtd_device_check_updatable(FU_DEVICE(device), data[i].device_updatable);
 		for (guint j = 0; j < G_N_ELEMENTS(bios_ids); j++) {
 			g_autoptr(FuDevice) bios =
