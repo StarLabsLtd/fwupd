@@ -293,6 +293,16 @@ fu_mtd_ifd_device_class_init(FuMtdIfdDeviceClass *klass)
 	device_class->write_firmware = fu_mtd_ifd_device_write_firmware;
 }
 
+gboolean
+fu_mtd_ifd_device_overlaps(FuMtdIfdDevice *self, FuMtdIfdDevice *other)
+{
+	guint64 addr1 = fu_firmware_get_addr(FU_FIRMWARE(self->img));
+	guint64 addr2 = fu_firmware_get_addr(FU_FIRMWARE(other->img));
+
+	return addr1 < addr2 + fu_firmware_get_size(FU_FIRMWARE(other->img)) &&
+	       addr2 < addr1 + fu_firmware_get_size(FU_FIRMWARE(self->img));
+}
+
 FuMtdIfdDevice *
 fu_mtd_ifd_device_new(FuDevice *proxy, FuIfdImage *img)
 {

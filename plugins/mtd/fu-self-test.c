@@ -170,6 +170,7 @@ fu_test_mtd_device_new_for_intel_spi(FuTest *self,
 	gboolean ret;
 	g_autofree gchar *filename = NULL;
 	g_autoptr(FuBackend) backend = g_object_new(FU_TYPE_BACKEND, "context", self->ctx, NULL);
+	g_autoptr(FuDevice) child = fu_device_new(self->ctx);
 	g_autoptr(FuDeviceEvent) event_firmware = fu_device_event_new("MtdReadFirmware");
 	g_autoptr(FuDeviceEvent) event_parent =
 	    fu_device_event_new("GetBackendParent:Subsystem=pci");
@@ -183,7 +184,10 @@ fu_test_mtd_device_new_for_intel_spi(FuTest *self,
 	fu_device_set_backend(FU_DEVICE(device), backend);
 	fu_device_set_firmware_gtype(FU_DEVICE(device), FU_TYPE_IFD_FIRMWARE);
 
-	/* emulate the image, which has a desc, bios and me region */
+	/* a quirk can add a child that is not a region */
+	fu_device_add_child(FU_DEVICE(device), child);
+
+	/* emulate the image, in which the gbe region is at the same address as the bios one */
 	filename = g_test_build_filename(G_TEST_DIST, "tests", "mtd-ifd.builder.json", NULL);
 	firmware = fu_firmware_new_from_filename(filename, &error);
 	g_assert_no_error(error);
@@ -693,10 +697,14 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 	    {"0x0", 0xFFBFFF00, NULL, NULL, NULL, FALSE, FALSE, FALSE},
 	    /* the whole device is locked */
 	    {"0x0", 0xFFFFFF00, "1", "1", "1", FALSE, FALSE, FALSE},
+	    /* the BIOS lock is only for what includes a BIOS region */
+	    {"0x400", 0xFFFFFF00, "0", "1", "0", FALSE, FALSE, TRUE},
+	    /* the image could not be updated either way */
+	    {"0x0", 0xFFFFFF00, "0", "1", "0", FALSE, FALSE, FALSE},
 	};
+	const gchar *bios_ids[] = {"bios", "bios2", "gbe"};
 
 	for (guint i = 0; i < G_N_ELEMENTS(data); i++) {
-		g_autoptr(FuDevice) bios = NULL;
 		g_autoptr(FuDevice) me = NULL;
 		g_autoptr(FuMtdDevice) device = NULL;
 
@@ -707,10 +715,24 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 							      data[i].bios_locked,
 							      data[i].protected);
 		fu_test_mtd_device_check_updatable(FU_DEVICE(device), data[i].device_updatable);
-		bios = fu_device_get_child_by_logical_id(FU_DEVICE(device), "bios", NULL);
-		fu_test_mtd_device_check_updatable(bios, data[i].bios_updatable);
+		for (guint j = 0; j < G_N_ELEMENTS(bios_ids); j++) {
+			g_autoptr(FuDevice) bios =
+			    fu_device_get_child_by_logical_id(FU_DEVICE(device), bios_ids[j], NULL);
+			fu_test_mtd_device_check_updatable(bios, data[i].bios_updatable);
+
+			/* the whole image includes this region */
+			g_assert_cmpint(
+			    fu_device_has_problem(FU_DEVICE(device),
+						  FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED),
+			    ==,
+			    fu_device_has_problem(bios, FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED));
+		}
 		me = fu_device_get_child_by_logical_id(FU_DEVICE(device), "me", NULL);
 		fu_test_mtd_device_check_updatable(me, data[i].me_updatable);
+
+		/* any later problem is for the regions too */
+		g_assert_true(fu_device_has_private_flag(FU_DEVICE(device),
+							 FU_DEVICE_PRIVATE_FLAG_INHIBIT_CHILDREN));
 	}
 #endif
 }

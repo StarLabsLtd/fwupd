@@ -13,3 +13,5 @@ G_DECLARE_FINAL_TYPE(FuMtdIfdDevice, fu_mtd_ifd_device, FU, MTD_IFD_DEVICE, FuDe
 
 FuMtdIfdDevice *
 fu_mtd_ifd_device_new(FuDevice *proxy, FuIfdImage *img);
+gboolean
+fu_mtd_ifd_device_overlaps(FuMtdIfdDevice *self, FuMtdIfdDevice *other);

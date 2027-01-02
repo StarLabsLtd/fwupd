@@ -424,6 +424,27 @@ fu_mtd_device_ensure_version_smbios_fallback(FuMtdDevice *self, GError **error)
 	return FALSE;
 }
 
+/* regions can overlap, so this is for any that shares blocks with the specified one */
+static void
+fu_mtd_device_lock_region(FuMtdDevice *self, const gchar *logical_id)
+{
+	GPtrArray *children = fu_device_get_children(FU_DEVICE(self));
+	g_autoptr(FuDevice) region =
+	    fu_device_get_child_by_logical_id(FU_DEVICE(self), logical_id, NULL);
+
+	if (!FU_IS_MTD_IFD_DEVICE(region))
+		return;
+	for (guint i = 0; i < children->len; i++) {
+		FuDevice *child = g_ptr_array_index(children, i);
+
+		/* a quirk can add a child that is not a region */
+		if (!FU_IS_MTD_IFD_DEVICE(child))
+			continue;
+		if (fu_mtd_ifd_device_overlaps(FU_MTD_IFD_DEVICE(child), FU_MTD_IFD_DEVICE(region)))
+			fu_device_add_problem(child, FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
+	}
+}
+
 static void
 fu_mtd_device_ensure_lockout_inhibit(FuMtdDevice *self)
 {
@@ -434,12 +455,16 @@ fu_mtd_device_ensure_lockout_inhibit(FuMtdDevice *self)
 
 		/* one reason is enough, and clients show any region that has an update error */
 		fu_device_uninhibit(FU_DEVICE(self), "read-only");
-	}
-	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_BIOS_LOCKED) {
-		g_autoptr(FuDevice) child_device =
-		    fu_device_get_child_by_logical_id(FU_DEVICE(self), "bios", NULL);
-		if (child_device != NULL)
-			fu_device_add_problem(child_device, FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
+	} else if ((priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_BIOS_LOCKED) &&
+		   !fu_mtd_device_is_read_only(self)) {
+		/* the whole image includes the BIOS regions, but not every region does */
+		fu_device_remove_private_flag(FU_DEVICE(self),
+					      FU_DEVICE_PRIVATE_FLAG_INHIBIT_CHILDREN);
+		fu_device_add_problem(FU_DEVICE(self), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
+		fu_device_add_private_flag(FU_DEVICE(self),
+					   FU_DEVICE_PRIVATE_FLAG_INHIBIT_CHILDREN);
+		fu_mtd_device_lock_region(self, "bios");
+		fu_mtd_device_lock_region(self, "bios2");
 	}
 }
 
