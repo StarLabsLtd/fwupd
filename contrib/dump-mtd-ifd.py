@@ -68,6 +68,8 @@ def _read_partitions(f: io.BufferedReader) -> bytearray:
     num_regions = (descriptor_map0 >> 24) & 0b111
     if num_regions == 0:
         num_regions = 10
+    else:
+        num_regions += 1
     print(f"num_regions=0x{num_regions:X}")
 
     # read out FREGs
@@ -84,13 +86,22 @@ def _read_partitions(f: io.BufferedReader) -> bytearray:
         print(f"flash_descriptor_reg{region}=0x{flash_descriptor_regs[region]:X}")
 
     # parse each partition
+    device_size: int = f.seek(0, io.SEEK_END)
     fregs: list[IfdPartition] = []
     for i in range(num_regions):
+        # unused, except for the descriptor which really is at 0x0
+        if i > 0 and flash_descriptor_regs[i] == 0x0:
+            continue
+
         freg_base: int = (flash_descriptor_regs[i] << 12) & 0x07FFF000
         freg_limit: int = ((flash_descriptor_regs[i] >> 4) & 0x07FFF000) | 0x00000FFF
 
         # invalid
         if freg_base > freg_limit:
+            continue
+
+        # not on this device, e.g. on a second flash chip
+        if freg_base >= device_size:
             continue
 
         fregs.append(
