@@ -481,7 +481,7 @@ fu_mtd_device_ensure_lockout_inhibit(FuMtdDevice *self)
 {
 	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
 
-	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_LOCKED) {
+	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_PROTECTED) {
 		fu_device_add_problem(FU_DEVICE(self), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
 
 		/* one reason is enough, and clients show any region that has an update error */
