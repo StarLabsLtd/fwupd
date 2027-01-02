@@ -277,6 +277,14 @@ fu_mtd_device_metadata_load_fmap(FuMtdDevice *self, FuInputStream *stream, GErro
 	return fu_mtd_device_metadata_ensure_version_from_image(self, img0, error);
 }
 
+/* a device that is just inhibited is not read-only, and has the hidden flag instead */
+static gboolean
+fu_mtd_device_is_read_only(FuMtdDevice *self)
+{
+	return !fu_device_has_flag(self, FWUPD_DEVICE_FLAG_UPDATABLE) &&
+	       !fu_device_has_flag(self, FWUPD_DEVICE_FLAG_UPDATABLE_HIDDEN);
+}
+
 static gboolean
 fu_mtd_device_metadata_load_ifd(FuMtdDevice *self, FuInputStream *stream, GError **error)
 {
@@ -305,6 +313,11 @@ fu_mtd_device_metadata_load_ifd(FuMtdDevice *self, FuInputStream *stream, GError
 		if (!fu_device_has_flag(child, FWUPD_DEVICE_FLAG_CAN_VERIFY_IMAGE)) {
 			fu_device_remove_flag(FU_DEVICE(self), FWUPD_DEVICE_FLAG_CAN_VERIFY_IMAGE);
 		}
+
+		/* the region cannot be written either */
+		if (fu_mtd_device_is_read_only(self) &&
+		    fu_device_has_flag(child, FWUPD_DEVICE_FLAG_UPDATABLE))
+			fu_device_inhibit(FU_DEVICE(child), "read-only", "MTD device is read-only");
 		fu_device_add_child(FU_DEVICE(self), FU_DEVICE(child));
 	}
 
@@ -411,18 +424,47 @@ fu_mtd_device_ensure_version_smbios_fallback(FuMtdDevice *self, GError **error)
 	return FALSE;
 }
 
+/* regions can overlap, so this is for any that shares blocks with the specified one */
+static void
+fu_mtd_device_lock_region(FuMtdDevice *self, const gchar *logical_id)
+{
+	GPtrArray *children = fu_device_get_children(FU_DEVICE(self));
+	g_autoptr(FuDevice) region =
+	    fu_device_get_child_by_logical_id(FU_DEVICE(self), logical_id, NULL);
+
+	if (!FU_IS_MTD_IFD_DEVICE(region))
+		return;
+	for (guint i = 0; i < children->len; i++) {
+		FuDevice *child = g_ptr_array_index(children, i);
+
+		/* a quirk can add a child that is not a region */
+		if (!FU_IS_MTD_IFD_DEVICE(child))
+			continue;
+		if (fu_mtd_ifd_device_overlaps(FU_MTD_IFD_DEVICE(child), FU_MTD_IFD_DEVICE(region)))
+			fu_device_add_problem(child, FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
+	}
+}
+
 static void
 fu_mtd_device_ensure_lockout_inhibit(FuMtdDevice *self)
 {
 	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
 
-	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_LOCKED)
+	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_LOCKED) {
 		fu_device_add_problem(FU_DEVICE(self), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
-	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_BIOS_LOCKED) {
-		g_autoptr(FuDevice) child_device =
-		    fu_device_get_child_by_logical_id(FU_DEVICE(self), "bios", NULL);
-		if (child_device != NULL)
-			fu_device_add_problem(child_device, FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
+
+		/* one reason is enough, and clients show any region that has an update error */
+		fu_device_uninhibit(FU_DEVICE(self), "read-only");
+	} else if ((priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_BIOS_LOCKED) &&
+		   !fu_mtd_device_is_read_only(self)) {
+		/* the whole image includes the BIOS regions, but not every region does */
+		fu_device_remove_private_flag(FU_DEVICE(self),
+					      FU_DEVICE_PRIVATE_FLAG_INHIBIT_CHILDREN);
+		fu_device_add_problem(FU_DEVICE(self), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
+		fu_device_add_private_flag(FU_DEVICE(self),
+					   FU_DEVICE_PRIVATE_FLAG_INHIBIT_CHILDREN);
+		fu_mtd_device_lock_region(self, "bios");
+		fu_mtd_device_lock_region(self, "bios2");
 	}
 }
 
@@ -1072,6 +1114,13 @@ fu_mtd_device_write_stream(FuMtdDevice *self,
 
 	/* success */
 	return TRUE;
+}
+
+guint64
+fu_mtd_device_get_erasesize(FuMtdDevice *self)
+{
+	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
+	return priv->erasesize;
 }
 
 gboolean

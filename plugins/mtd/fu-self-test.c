@@ -104,7 +104,7 @@ fu_test_mtd_device_write_sysfs_attr(const gchar *sysfs_path, const gchar *attr, 
 }
 
 static FuMtdDevice *
-fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboolean locked)
+fu_test_mtd_device_new(FuTest *self, const gchar *flags, const gchar *erasesize)
 {
 	gboolean ret;
 	g_autofree gchar *sysfs_path = NULL;
@@ -118,11 +118,11 @@ fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboo
 	sysfs_path =
 	    fu_temporary_directory_build(tmpdir, "sys", "devices", "virtual", "mtd", "mtd0", NULL);
 	g_assert_cmpint(g_mkdir_with_parents(sysfs_path, 0700), ==, 0);
-	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "flags", "0x400");
+	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "flags", flags);
 	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "name", "BIOS");
 	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "type", "nor");
 	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "size", "0x100000");
-	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "erasesize", "0x1000");
+	fu_test_mtd_device_write_sysfs_attr(sysfs_path, "erasesize", erasesize);
 
 	device =
 	    g_object_new(FU_TYPE_MTD_DEVICE, "context", self->ctx, "backend-id", sysfs_path, NULL);
@@ -132,6 +132,13 @@ fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboo
 	ret = fu_device_probe(device, &error);
 	g_assert_no_error(error);
 	g_assert_true(ret);
+	return FU_MTD_DEVICE(g_steal_pointer(&device));
+}
+
+static FuMtdDevice *
+fu_test_mtd_device_new_for_security_attrs(FuTest *self, gboolean add_event, gboolean locked)
+{
+	g_autoptr(FuDevice) device = FU_DEVICE(fu_test_mtd_device_new(self, "0x400", "0x1000"));
 
 	fu_device_add_flag(device, FWUPD_DEVICE_FLAG_EMULATED);
 	if (add_event)
@@ -154,6 +161,8 @@ fu_test_mtd_device_add_sysfs_event(FuMtdDevice *device, const gchar *attr, const
 
 static FuMtdDevice *
 fu_test_mtd_device_new_for_intel_spi(FuTest *self,
+				     const gchar *flags,
+				     guint32 flash_master1,
 				     const gchar *locked,
 				     const gchar *bios_locked,
 				     const gchar *protected)
@@ -161,27 +170,35 @@ fu_test_mtd_device_new_for_intel_spi(FuTest *self,
 	gboolean ret;
 	g_autofree gchar *filename = NULL;
 	g_autoptr(FuBackend) backend = g_object_new(FU_TYPE_BACKEND, "context", self->ctx, NULL);
+	g_autoptr(FuDevice) child = fu_device_new(self->ctx);
 	g_autoptr(FuDeviceEvent) event_firmware = fu_device_event_new("MtdReadFirmware");
 	g_autoptr(FuDeviceEvent) event_parent =
 	    fu_device_event_new("GetBackendParent:Subsystem=pci");
 	g_autoptr(FuFirmware) firmware = NULL;
 	g_autoptr(FuMtdDevice) device = NULL;
-	g_autoptr(GBytes) blob = NULL;
+	g_autoptr(GByteArray) buf = NULL;
 	g_autoptr(GError) error = NULL;
 
-	device = fu_test_mtd_device_new_for_security_attrs(self, FALSE, FALSE);
+	device = fu_test_mtd_device_new(self, flags, "0x1000");
+	fu_device_add_flag(FU_DEVICE(device), FWUPD_DEVICE_FLAG_EMULATED);
 	fu_device_set_backend(FU_DEVICE(device), backend);
 	fu_device_set_firmware_gtype(FU_DEVICE(device), FU_TYPE_IFD_FIRMWARE);
 
-	/* emulate the image, which has a desc, bios and me region */
+	/* a quirk can add a child that is not a region */
+	fu_device_add_child(FU_DEVICE(device), child);
+
+	/* emulate the image, in which the gbe region is at the same address as the bios one */
 	filename = g_test_build_filename(G_TEST_DIST, "tests", "mtd-ifd.builder.json", NULL);
 	firmware = fu_firmware_new_from_filename(filename, &error);
 	g_assert_no_error(error);
 	g_assert_nonnull(firmware);
-	blob = fu_firmware_write(firmware, &error);
+	buf = fu_firmware_write_array(firmware, &error);
 	g_assert_no_error(error);
-	g_assert_nonnull(blob);
-	fu_device_event_set_bytes(event_firmware, "Data", blob);
+	g_assert_nonnull(buf);
+
+	/* the regions that the host can read (from bit 8) and write (from bit 20) */
+	fu_memwrite_uint32(buf->data + 0x80, flash_master1, G_LITTLE_ENDIAN);
+	fu_device_event_set_data(event_firmware, "Data", buf->data, buf->len);
 	fu_device_add_event(FU_DEVICE(device), event_firmware);
 
 	/* emulate the PCI parent */
@@ -192,10 +209,28 @@ fu_test_mtd_device_new_for_intel_spi(FuTest *self,
 	fu_test_mtd_device_add_sysfs_event(device, "intel_spi_bios_locked", bios_locked);
 	fu_test_mtd_device_add_sysfs_event(device, "intel_spi_protected", protected);
 
+	/* an inhibited device is not read-only */
+	fu_device_inhibit(FU_DEVICE(device), "test", "because");
 	ret = fu_device_setup(FU_DEVICE(device), &error);
 	g_assert_no_error(error);
 	g_assert_true(ret);
+	fu_device_uninhibit(FU_DEVICE(device), "test");
 	return g_steal_pointer(&device);
+}
+
+static void
+fu_test_mtd_device_check_updatable(FuDevice *device, /* nocheck:name */
+				   gboolean updatable)
+{
+	g_assert_nonnull(device);
+	g_assert_cmpint(fu_device_has_flag(device, FWUPD_DEVICE_FLAG_UPDATABLE), ==, updatable);
+
+	/* clients list anything with an update error, so only set one if it could be updated
+	 * otherwise -- and if it is not locked, as one reason is enough */
+	g_assert_cmpint(fu_device_get_update_error(device) != NULL,
+			==,
+			fu_device_has_flag(device, FWUPD_DEVICE_FLAG_UPDATABLE_HIDDEN) &&
+			    !fu_device_has_problem(device, FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED));
 }
 #endif
 
@@ -287,6 +322,118 @@ fu_test_mtd_ifd_device_probe_bios_ro_func(gconstpointer user_data)
 	g_assert_cmpstr(fu_device_get_name(FU_DEVICE(device)), ==, "BIOS");
 	g_assert_true(fu_device_has_flag(FU_DEVICE(device), FWUPD_DEVICE_FLAG_CAN_VERIFY_IMAGE));
 	g_assert_false(fu_device_has_flag(FU_DEVICE(device), FWUPD_DEVICE_FLAG_UPDATABLE));
+}
+
+static void
+fu_test_mtd_ifd_device_erasesize_func(gconstpointer user_data)
+{
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
+	FuTest *self = (FuTest *)user_data;
+	const guint8 buf[0x3000] = {0x0};
+	const struct {
+		const gchar *flags;
+		gsize region_addr;
+		gsize region_size;
+		gsize size;
+		gboolean updatable;
+		gboolean accepted;
+	} items[] = {
+	    {"0x400", 0x2000, 0x2000, 0x2000, TRUE, TRUE},
+	    {"0x400", 0x2000, 0x2000, 0x1000, TRUE, TRUE},   /* image is shorter than the region */
+	    {"0x400", 0x2000, 0x3000, 0x2000, TRUE, TRUE},   /* last block is shared, not used */
+	    {"0x400", 0x2000, 0x3000, 0x3000, TRUE, FALSE},  /* last block is shared */
+	    {"0x400", 0x0, 0x1000, 0x1000, FALSE, FALSE},    /* only block is shared */
+	    {"0x400", 0x1000, 0x3000, 0x1000, FALSE, FALSE}, /* first block is shared */
+	    {"0x1c00", 0x1000, 0x1000, 0x1000, TRUE, TRUE},  /* MTD_CAP_RAM, so no erase needed */
+	};
+
+	for (guint i = 0; i < G_N_ELEMENTS(items); i++) {
+		gboolean ret;
+		g_autofree gchar *read_id = NULL;
+		g_autoptr(FuDeviceEvent) event_read = NULL;
+		g_autoptr(FuFirmware) firmware = NULL;
+		g_autoptr(FuIfdImage) img = FU_IFD_IMAGE(fu_ifd_image_new());
+		g_autoptr(FuInputStream) stream = NULL;
+		g_autoptr(FuMtdDevice) proxy =
+		    fu_test_mtd_device_new(self, items[i].flags, "0x2000");
+		g_autoptr(FuMtdIfdDevice) device = NULL;
+		g_autoptr(FuProgress) progress = fu_progress_new(NULL);
+		g_autoptr(GBytes) blob = g_bytes_new_static(buf, items[i].size);
+		g_autoptr(GError) error = NULL;
+
+		fu_device_add_flag(FU_DEVICE(proxy), FWUPD_DEVICE_FLAG_EMULATED);
+		fu_device_add_private_flag(FU_DEVICE(proxy),
+					   FU_DEVICE_PRIVATE_FLAG_STRICT_EMULATION_ORDER);
+		fu_firmware_set_idx(FU_FIRMWARE(img), FU_IFD_REGION_BIOS);
+		fu_firmware_set_addr(FU_FIRMWARE(img), items[i].region_addr);
+		fu_firmware_set_size(FU_FIRMWARE(img), items[i].region_size);
+		fu_ifd_image_set_access(img,
+					FU_IFD_REGION_BIOS,
+					FU_IFD_ACCESS_READ | FU_IFD_ACCESS_WRITE);
+		device = fu_mtd_ifd_device_new(FU_DEVICE(proxy), img);
+		ret = fu_device_probe(FU_DEVICE(device), &error);
+		g_assert_no_error(error);
+		g_assert_true(ret);
+		g_assert_true(fu_device_has_flag(device, FWUPD_DEVICE_FLAG_CAN_VERIFY_IMAGE));
+		g_assert_cmpint(fu_device_has_flag(device, FWUPD_DEVICE_FLAG_UPDATABLE),
+				==,
+				items[i].updatable);
+		g_assert_cmpint(fu_device_has_flag(device, FWUPD_DEVICE_FLAG_UPDATABLE_HIDDEN),
+				==,
+				!items[i].updatable);
+
+		stream = FWUPD_INPUT_STREAM(fwupd_memory_input_stream_new_from_bytes(blob));
+		firmware = fu_device_prepare_firmware(FU_DEVICE(device),
+						      stream,
+						      progress,
+						      FU_FIRMWARE_PARSE_FLAG_CACHE_STREAM,
+						      &error);
+		if (!items[i].accepted) {
+			g_assert_error(error, FWUPD_ERROR, FWUPD_ERROR_NOT_SUPPORTED);
+			g_assert_null(firmware);
+			continue;
+		}
+		g_assert_no_error(error);
+		g_assert_nonnull(firmware);
+
+		/* nothing but the first block of the region can be erased */
+		if (fu_mtd_device_get_erasesize(proxy) > 0) {
+			struct erase_info_user erase = {.start = items[i].region_addr,
+							.length = 0x2000};
+			g_autofree gchar *erase_data = NULL;
+			g_autofree gchar *erase_id = NULL;
+			g_autoptr(FuDeviceEvent) event_erase = NULL;
+
+			erase_data = fu_base64_encode((const guint8 *)&erase, sizeof(erase));
+			erase_id = g_strdup_printf("Ioctl:Request=0x%04x,Data=%s,Length=0x%x",
+						   (guint)MEMERASE,
+						   erase_data,
+						   (guint)sizeof(erase));
+			event_erase = fu_device_event_new(erase_id);
+			fu_device_event_set_data(event_erase,
+						 "DataOut",
+						 (const guint8 *)&erase,
+						 sizeof(erase));
+			fu_device_add_event(FU_DEVICE(proxy), event_erase);
+		}
+		read_id = g_strdup_printf("Pread:Port=0x%zx,Length=0x%zx",
+					  items[i].region_addr,
+					  items[i].size);
+		event_read = fu_device_event_new(read_id);
+		fu_device_event_set_bytes(event_read, "Data", blob);
+		fu_device_add_event(FU_DEVICE(proxy), event_read);
+		fu_progress_reset(progress);
+		ret = fu_device_write_firmware(FU_DEVICE(device),
+					       firmware,
+					       progress,
+					       FWUPD_INSTALL_FLAG_NONE,
+					       &error);
+		g_assert_no_error(error);
+		g_assert_true(ret);
+	}
+#endif
 }
 
 static void
@@ -403,6 +550,8 @@ fu_test_mtd_ifd_device_security_attrs_flockdn_func(gconstpointer user_data)
 		g_autoptr(GError) error = NULL;
 
 		device = fu_test_mtd_device_new_for_intel_spi(self,
+							      "0x0",
+							      0x0,
 							      data[i].locked,
 							      data[i].bios_locked,
 							      "1");
@@ -510,7 +659,7 @@ fu_test_mtd_device_intel_spi_read_only_func(gconstpointer user_data)
 	g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
 
 	/* the kernel driver is read-only by default, whatever the hardware is set to */
-	device = fu_test_mtd_device_new_for_intel_spi(self, "1", "1", "1");
+	device = fu_test_mtd_device_new_for_intel_spi(self, "0x0", 0x0, "1", "1", "1");
 	g_assert_true(
 	    fu_device_has_problem(FU_DEVICE(device), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED));
 
@@ -520,6 +669,70 @@ fu_test_mtd_device_intel_spi_read_only_func(gconstpointer user_data)
 		g_autoptr(FuSecurityAttr) attr =
 		    fu_security_attrs_get_by_appstream_id(attrs, appstream_ids[i], NULL);
 		g_assert_null(attr);
+	}
+#endif
+}
+
+static void
+fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
+{
+#ifndef HAVE_MTD_USER_H
+	g_test_skip("no mtd-user.h support");
+#else
+	FuTest *self = (FuTest *)user_data;
+	struct {
+		const gchar *flags;
+		guint32 flash_master1;
+		const gchar *locked;
+		const gchar *bios_locked;
+		const gchar *protected;
+		gboolean device_updatable;
+		gboolean bios_updatable;
+		gboolean me_updatable;
+	} data[] = {
+	    {"0x400", 0xFFFFFF00, "0", "0", "0", TRUE, TRUE, TRUE},
+	    /* the kernel driver is read-only by default, and has no such files before 6.13 */
+	    {"0x0", 0xFFFFFF00, NULL, NULL, NULL, FALSE, FALSE, FALSE},
+	    /* the me region could not be updated either way */
+	    {"0x0", 0xFFBFFF00, NULL, NULL, NULL, FALSE, FALSE, FALSE},
+	    /* the whole device is locked */
+	    {"0x0", 0xFFFFFF00, "1", "1", "1", FALSE, FALSE, FALSE},
+	    /* the BIOS lock is only for what includes a BIOS region */
+	    {"0x400", 0xFFFFFF00, "0", "1", "0", FALSE, FALSE, TRUE},
+	    /* the image could not be updated either way */
+	    {"0x0", 0xFFFFFF00, "0", "1", "0", FALSE, FALSE, FALSE},
+	};
+	const gchar *bios_ids[] = {"bios", "bios2", "gbe"};
+
+	for (guint i = 0; i < G_N_ELEMENTS(data); i++) {
+		g_autoptr(FuDevice) me = NULL;
+		g_autoptr(FuMtdDevice) device = NULL;
+
+		device = fu_test_mtd_device_new_for_intel_spi(self,
+							      data[i].flags,
+							      data[i].flash_master1,
+							      data[i].locked,
+							      data[i].bios_locked,
+							      data[i].protected);
+		fu_test_mtd_device_check_updatable(FU_DEVICE(device), data[i].device_updatable);
+		for (guint j = 0; j < G_N_ELEMENTS(bios_ids); j++) {
+			g_autoptr(FuDevice) bios =
+			    fu_device_get_child_by_logical_id(FU_DEVICE(device), bios_ids[j], NULL);
+			fu_test_mtd_device_check_updatable(bios, data[i].bios_updatable);
+
+			/* the whole image includes this region */
+			g_assert_cmpint(
+			    fu_device_has_problem(FU_DEVICE(device),
+						  FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED),
+			    ==,
+			    fu_device_has_problem(bios, FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED));
+		}
+		me = fu_device_get_child_by_logical_id(FU_DEVICE(device), "me", NULL);
+		fu_test_mtd_device_check_updatable(me, data[i].me_updatable);
+
+		/* any later problem is for the regions too */
+		g_assert_true(fu_device_has_private_flag(FU_DEVICE(device),
+							 FU_DEVICE_PRIVATE_FLAG_INHIBIT_CHILDREN));
 	}
 #endif
 }
@@ -876,6 +1089,9 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/ifd-device/probe/bios-ro",
 			     self,
 			     fu_test_mtd_ifd_device_probe_bios_ro_func);
+	g_test_add_data_func("/mtd/ifd-device/erasesize",
+			     self,
+			     fu_test_mtd_ifd_device_erasesize_func);
 	g_test_add_data_func("/mtd/ifd-device/security-attrs/locked",
 			     self,
 			     fu_test_mtd_ifd_device_security_attrs_locked_func);
@@ -900,6 +1116,9 @@ main(int argc, char **argv)
 	g_test_add_data_func("/mtd/device/intel-spi/read-only",
 			     self,
 			     fu_test_mtd_device_intel_spi_read_only_func);
+	g_test_add_data_func("/mtd/device/intel-spi/updatable",
+			     self,
+			     fu_test_mtd_device_intel_spi_updatable_func);
 	g_test_add_data_func("/mtd/device/quirk/metadata-offset",
 			     self,
 			     fu_test_mtd_device_quirk_metadata_offset_func);

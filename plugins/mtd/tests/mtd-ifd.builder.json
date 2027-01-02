@@ -8,7 +8,7 @@
       "gtype": "FuIfdImage",
       "id": "bios",
       "idx": "0x1",
-      "addr": "0x1000",
+      "addr": "0x3000",
       "data": "V29ybGQh"
     },
     {
@@ -16,6 +16,20 @@
       "id": "me",
       "idx": "0x2",
       "addr": "0x2000",
+      "data": "V29ybGQh"
+    },
+    {
+      "gtype": "FuIfdImage",
+      "id": "gbe",
+      "idx": "0x3",
+      "addr": "0x3000",
+      "data": "V29ybGQh"
+    },
+    {
+      "gtype": "FuIfdImage",
+      "id": "bios2",
+      "idx": "0x6",
+      "addr": "0x1000",
       "data": "V29ybGQh"
     }
   ]
