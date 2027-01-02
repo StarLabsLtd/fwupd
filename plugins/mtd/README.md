@@ -69,6 +69,7 @@ Since: 1.9.1
 
 A comma-separated list of region names that should be written to the device as images in the
 specified order. Each image should have the required offset set as a physical address.
+If the device needs to be erased, each region has to start and end on an erase block boundary.
 
 This can be used to selectively target coreboot FMAP regions.
 

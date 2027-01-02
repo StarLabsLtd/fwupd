@@ -1176,7 +1176,11 @@ fu_mtd_device_fmap_prepare_firmware(FuMtdDevice *self,
 	g_autoptr(FuFirmware) firmware = fu_fmap_firmware_new();
 
 	/* parse FMAP header */
-	if (!fu_firmware_parse_stream(firmware, stream, priv->fmap_offset, flags, error))
+	if (!fu_firmware_parse_stream(firmware,
+				      stream,
+				      priv->fmap_offset,
+				      flags | FU_FIRMWARE_PARSE_FLAG_ONLY_PARTITION_LAYOUT,
+				      error))
 		return NULL;
 
 	/* check each FMAP area in order */
@@ -1193,14 +1197,14 @@ fu_mtd_device_fmap_prepare_firmware(FuMtdDevice *self,
 			return NULL;
 
 		/* check they're compatible */
-		if (fu_firmware_get_offset(img_device) != fu_firmware_get_offset(img_firmware)) {
+		if (fu_firmware_get_addr(img_device) != fu_firmware_get_addr(img_firmware)) {
 			g_set_error(error,
 				    FWUPD_ERROR,
 				    FWUPD_ERROR_INVALID_FILE,
 				    "FMAP region %s moved, device @0x%x and firmware @0x%x",
 				    fmap_region,
-				    (guint)fu_firmware_get_offset(img_device),
-				    (guint)fu_firmware_get_offset(img_firmware));
+				    (guint)fu_firmware_get_addr(img_device),
+				    (guint)fu_firmware_get_addr(img_firmware));
 			return NULL;
 		}
 		if (fu_firmware_get_size(img_device) != fu_firmware_get_size(img_firmware)) {
@@ -1213,6 +1217,27 @@ fu_mtd_device_fmap_prepare_firmware(FuMtdDevice *self,
 				    fu_firmware_get_size(img_firmware));
 			return NULL;
 		}
+
+		/* only whole blocks can be erased, so do not share one with another region */
+		if (priv->erasesize > 0 &&
+		    (fu_firmware_get_addr(img_device) % priv->erasesize != 0 ||
+		     fu_firmware_get_size(img_device) % priv->erasesize != 0)) {
+			g_set_error(error,
+				    FWUPD_ERROR,
+				    FWUPD_ERROR_NOT_SUPPORTED,
+				    "FMAP region %s is not aligned to the erase size 0x%x",
+				    fmap_region,
+				    (guint)priv->erasesize);
+			return NULL;
+		}
+	}
+
+	/* the whole file is written, and not just the part from the FMAP onwards */
+	if (priv->fmap_regions->len == 0) {
+		g_autoptr(FuFirmware) firmware_raw = fu_firmware_new();
+		if (!fu_firmware_set_stream(firmware_raw, stream, error))
+			return NULL;
+		return g_steal_pointer(&firmware_raw);
 	}
 
 	/* success */

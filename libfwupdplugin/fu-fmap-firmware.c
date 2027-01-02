@@ -188,7 +188,10 @@ fu_fmap_firmware_parse(FuFirmware *firmware,
 			return FALSE;
 		}
 		area_name = fu_struct_fmap_area_get_name(st_area);
-		if (g_strcmp0(area_name, "SBOM") == 0) {
+
+		/* do not parse the uSWID if we only care about the structure */
+		if (g_strcmp0(area_name, "SBOM") == 0 &&
+		    (flags & FU_FIRMWARE_PARSE_FLAG_ONLY_PARTITION_LAYOUT) == 0) {
 			img = fu_firmware_new_from_gtypes(img_stream,
 							  0x0,
 							  flags,
