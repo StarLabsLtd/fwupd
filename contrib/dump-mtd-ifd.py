@@ -94,7 +94,7 @@ def _read_partitions(f: io.BufferedReader) -> bytearray:
             continue
 
         fregs.append(
-            IfdPartition(region=i, offset=freg_base, size=freg_limit - freg_base)
+            IfdPartition(region=i, offset=freg_base, size=freg_limit - freg_base + 1)
         )
 
     # create a binary blob big enough
