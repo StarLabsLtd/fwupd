@@ -277,6 +277,14 @@ fu_mtd_device_metadata_load_fmap(FuMtdDevice *self, FuInputStream *stream, GErro
 	return fu_mtd_device_metadata_ensure_version_from_image(self, img0, error);
 }
 
+/* a device that is just inhibited is not read-only, and has the hidden flag instead */
+static gboolean
+fu_mtd_device_is_read_only(FuMtdDevice *self)
+{
+	return !fu_device_has_flag(self, FWUPD_DEVICE_FLAG_UPDATABLE) &&
+	       !fu_device_has_flag(self, FWUPD_DEVICE_FLAG_UPDATABLE_HIDDEN);
+}
+
 static gboolean
 fu_mtd_device_metadata_load_ifd(FuMtdDevice *self, FuInputStream *stream, GError **error)
 {
@@ -305,6 +313,11 @@ fu_mtd_device_metadata_load_ifd(FuMtdDevice *self, FuInputStream *stream, GError
 		if (!fu_device_has_flag(child, FWUPD_DEVICE_FLAG_CAN_VERIFY_IMAGE)) {
 			fu_device_remove_flag(FU_DEVICE(self), FWUPD_DEVICE_FLAG_CAN_VERIFY_IMAGE);
 		}
+
+		/* the region cannot be written either */
+		if (fu_mtd_device_is_read_only(self) &&
+		    fu_device_has_flag(child, FWUPD_DEVICE_FLAG_UPDATABLE))
+			fu_device_inhibit(FU_DEVICE(child), "read-only", "MTD device is read-only");
 		fu_device_add_child(FU_DEVICE(self), FU_DEVICE(child));
 	}
 
@@ -416,8 +429,12 @@ fu_mtd_device_ensure_lockout_inhibit(FuMtdDevice *self)
 {
 	FuMtdDevicePrivate *priv = GET_PRIVATE(self);
 
-	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_LOCKED)
+	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_LOCKED) {
 		fu_device_add_problem(FU_DEVICE(self), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED);
+
+		/* one reason is enough, and clients show any region that has an update error */
+		fu_device_uninhibit(FU_DEVICE(self), "read-only");
+	}
 	if (priv->intel_spi_flags & FU_MTD_INTEL_SPI_FLAG_BIOS_LOCKED) {
 		g_autoptr(FuDevice) child_device =
 		    fu_device_get_child_by_logical_id(FU_DEVICE(self), "bios", NULL);
