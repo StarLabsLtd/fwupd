@@ -165,7 +165,8 @@ fu_test_mtd_device_new_for_intel_spi(FuTest *self,
 				     guint32 flash_master1,
 				     const gchar *locked,
 				     const gchar *bios_locked,
-				     const gchar *protected)
+				     const gchar *protected,
+				     guint32 freg_me)
 {
 	gboolean ret;
 	g_autofree gchar *filename = NULL;
@@ -198,6 +199,10 @@ fu_test_mtd_device_new_for_intel_spi(FuTest *self,
 
 	/* the regions that the host can read (from bit 8) and write (from bit 20) */
 	fu_memwrite_uint32(buf->data + 0x80, flash_master1, G_LITTLE_ENDIAN);
+
+	/* move the me region */
+	if (freg_me != 0x0)
+		fu_memwrite_uint32(buf->data + 0x48, freg_me, G_LITTLE_ENDIAN);
 	fu_device_event_set_data(event_firmware, "Data", buf->data, buf->len);
 	fu_device_add_event(FU_DEVICE(device), event_firmware);
 
@@ -554,7 +559,8 @@ fu_test_mtd_ifd_device_security_attrs_flockdn_func(gconstpointer user_data)
 							      0x0,
 							      data[i].locked,
 							      data[i].bios_locked,
-							      "1");
+							      "1",
+							      0x0);
 		child = fu_device_get_child_by_logical_id(FU_DEVICE(device), "desc", &error);
 		g_assert_no_error(error);
 		g_assert_nonnull(child);
@@ -659,7 +665,7 @@ fu_test_mtd_device_intel_spi_read_only_func(gconstpointer user_data)
 	g_autoptr(FuSecurityAttrs) attrs = fu_security_attrs_new();
 
 	/* the kernel driver is read-only by default, whatever the hardware is set to */
-	device = fu_test_mtd_device_new_for_intel_spi(self, "0x0", 0x0, "1", "1", "1");
+	device = fu_test_mtd_device_new_for_intel_spi(self, "0x0", 0x0, "1", "1", "1", 0x0);
 	g_assert_true(
 	    fu_device_has_problem(FU_DEVICE(device), FWUPD_DEVICE_PROBLEM_FIRMWARE_LOCKED));
 
@@ -689,16 +695,21 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 		gboolean device_updatable;
 		gboolean bios_updatable;
 		gboolean me_updatable;
+		guint32 freg_me;
 	} data[] = {
 	    {"0x400", 0xFFFFFF00, "0", "0", "0", TRUE, TRUE, TRUE},
+	    /* the me region is read-only, but the others can still be updated */
+	    {"0x400", 0xFFBFFF00, "0", "0", "0", FALSE, TRUE, FALSE},
+	    /* 0x2000 is not in any of the regions */
+	    {"0x400", 0xFFFFFF00, "0", "0", "0", FALSE, TRUE, TRUE, 0x00030003},
 	    /* the kernel driver is read-only by default, and has no such files before 6.13 */
 	    {"0x0", 0xFFFFFF00, NULL, NULL, NULL, FALSE, FALSE, FALSE},
 	    /* the me region could not be updated either way */
 	    {"0x0", 0xFFBFFF00, NULL, NULL, NULL, FALSE, FALSE, FALSE},
 	    /* the whole device is locked */
 	    {"0x0", 0xFFFFFF00, "1", "1", "1", FALSE, FALSE, FALSE},
-	    /* the BIOS lock is only for what includes a BIOS region */
-	    {"0x400", 0xFFFFFF00, "0", "1", "0", FALSE, FALSE, TRUE},
+	    /* the BIOS lock is only for what includes a BIOS region -- desc is read-only too */
+	    {"0x400", 0xFFEFFF00, "0", "1", "0", FALSE, FALSE, TRUE},
 	    /* the image could not be updated either way */
 	    {"0x0", 0xFFFFFF00, "0", "1", "0", FALSE, FALSE, FALSE},
 	};
@@ -713,7 +724,8 @@ fu_test_mtd_device_intel_spi_updatable_func(gconstpointer user_data)
 							      data[i].flash_master1,
 							      data[i].locked,
 							      data[i].bios_locked,
-							      data[i].protected);
+							      data[i].protected,
+							      data[i].freg_me);
 		fu_test_mtd_device_check_updatable(FU_DEVICE(device), data[i].device_updatable);
 		for (guint j = 0; j < G_N_ELEMENTS(bios_ids); j++) {
 			g_autoptr(FuDevice) bios =
